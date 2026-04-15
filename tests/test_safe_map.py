@@ -1,0 +1,39 @@
+"""Vendored ``safe_map`` behavior."""
+
+import jax
+import jax.numpy as jnp
+
+from psax.utils.safe_map import safe_map
+
+
+def test_safe_map_vmap_dispatch() -> None:
+  def f(x: jnp.ndarray) -> jnp.ndarray:
+    return x + 1
+
+  xs = jnp.arange(10)
+  res = safe_map(f, xs, batch_size=20)
+  assert jnp.allclose(res, xs + 1)
+  res = safe_map(f, xs, batch_size=10)
+  assert jnp.allclose(res, xs + 1)
+  res = safe_map(f, xs, batch_size=None)
+  assert jnp.allclose(res, xs + 1)
+
+
+def test_safe_map_lax_map_dispatch() -> None:
+  def f(x: jnp.ndarray) -> jnp.ndarray:
+    return x + 1
+
+  xs = jnp.arange(10)
+  res = safe_map(f, xs, batch_size=5)
+  assert jnp.allclose(res, xs + 1)
+  res = safe_map(f, xs, batch_size=1)
+  assert jnp.allclose(res, xs + 1)
+
+
+def test_safe_map_jit_compatibility() -> None:
+  @jax.jit
+  def run_safe_map(x: jnp.ndarray) -> jnp.ndarray:
+    return safe_map(lambda v: v + 1, x, batch_size=20)
+
+  x = jnp.arange(5)
+  assert jnp.allclose(run_safe_map(x), x + 1)
