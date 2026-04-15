@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "psax"
+version = "0.1.0"
+description = "JAX implementation of Protein Strain Analysis (per-site weighted finite strain, PSA)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "jax>=0.4.30",
+    "numpy>=1.25",
+    "typer>=0.12",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+]
+io = [
+    "proxide",
+]
+# Upstream Sartori-Lab/PSA (SciPy/Numba); pin commit for reproducible parity tests.
+upstream = [
+    "psa @ git+https://github.com/Sartori-Lab/PSA.git@a55f44eea3c8165d618cfd607f1c3cebe7535cbb",
+]
+docs = [
+    "sphinx>=7.0",
+    "myst-parser>=3.0",
+    "sphinx-rtd-theme>=3.0",
+]
+
+[project.scripts]
+psax = "psax.cli.main:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+markers = [
+    "unit: fast deterministic tests",
+    "parity_numpy: parity vs in-repo NumPy PSA reference",
+    "parity_upstream: optional tests against installed Sartori-Lab/PSA",
+    "io: tests requiring proxide / structure I/O",
+    "slow: expensive or large cases",
+]
+filterwarnings = [
+    "ignore::UserWarning",
+]
+
+[tool.coverage.run]
+source = ["psax"]
+branch = true
+omit = [
+    "*/old_psa/*",
+]
+
+[tool.coverage.report]
+fail_under = 0
+show_missing = true
+skip_covered = false
