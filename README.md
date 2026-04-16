@@ -18,6 +18,12 @@ pip install "psa @ git+https://github.com/Sartori-Lab/PSA.git@a55f44eea3c8165d61
 
 Requires Python 3.11+.
 
+### PyPI artifacts vs install failures
+
+This project publishes **one** pure-Python wheel (`py3-none-any`) and a **source distribution**, not a matrix of platform wheels. A successful `pip install psax` still has to install **JAX**, which pulls **jaxlib** with **platform- and Python-version-specific** binaries from PyPI.
+
+If installation “fails on many platforms” or pip spends a long time backtracking, the usual cause is **no matching `jaxlib` wheel** for that OS/CPU/Python combo (less common architectures, very new Python, or Windows without the supported stack). See the official [JAX installation guide](https://docs.jax.dev/en/latest/installation.html) and install a [JAX version](https://pypi.org/project/jax/#history) that supports your environment before or after `pip install psax`. On Linux x86_64 and recent macOS/arm64 with Python 3.11–3.13, `pip install psax` typically works out of the box.
+
 ### Structure I/O (`proxide`)
 
 **proxide** is **not** on PyPI. To run `psax run` or `run_pairwise_psa_from_structures`, install proxide from a local checkout in the same environment:
