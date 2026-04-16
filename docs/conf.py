@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import os
 import sys
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as package_version
 
 sys.path.insert(0, os.path.abspath("../src"))
 
 project = "psax"
 copyright = "psax contributors"
 author = "psax contributors"
-release = "0.1.0"
+try:
+  release = package_version("psax")
+except PackageNotFoundError:
+  release = "0.0.0"
+version = release
 
 extensions = [
   "sphinx.ext.autodoc",

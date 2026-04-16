@@ -3,6 +3,7 @@
 ## Bibliographic record
 
 - **Authors:** Pablo Sartori, Stanislas Leibler  
+- **Reference implementation (code):** [Sartori-Lab/PSA](https://github.com/Sartori-Lab/PSA)  
 - **Journal:** *Physical Review X* **14**, 011042 (2024)  
 - **DOI:** [10.1103/PhysRevX.14.011042](https://link.aps.org/doi/10.1103/PhysRevX.14.011042)  
 - **Publisher:** American Physical Society  

@@ -1,4 +1,4 @@
-"""Load structures via proxide (optional dependency ``psax[io]``)."""
+"""Load structures via proxide (install proxide from source; not bundled with psax)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def load_structure(
   try:
     from proxide.io.parsing import parse_structure
   except ImportError as exc:
-    msg = "proxide is required for psax.io.load_structure; install psax[io]"
+    msg = "proxide is required for psax.io.load_structure; pip install /path/to/proxide"
     raise ImportError(msg) from exc
 
   protein = parse_structure(path, use_jax=use_jax)

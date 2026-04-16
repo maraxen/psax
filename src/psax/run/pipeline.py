@@ -137,7 +137,7 @@ def run_pairwise_psa_from_structures(
 ) -> PairwisePSAResult:
   """Load two structures with :func:`psax.io.loading.load_structure` and run PSA.
 
-  Requires the ``io`` extra (``proxide``). See :func:`run_pairwise_psa` for kwargs.
+  Requires **proxide** (install from source; see README). See :func:`run_pairwise_psa` for kwargs.
 
   """
   s_ref = load_structure(ref_path, selection=selection, chains=chains)

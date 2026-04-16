@@ -49,6 +49,13 @@ Batch (vmap)
    :members:
    :undoc-members:
 
+StableHLO / jax.export
+----------------------
+
+.. automodule:: psax.stablehlo
+   :members:
+   :undoc-members:
+
 Run pipeline & CLI
 ------------------
 

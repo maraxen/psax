@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
 
 jobs:
   test:
@@ -40,3 +42,24 @@ jobs:
         run: pip install -e ".[dev,upstream]"
       - name: Upstream parity tests
         run: pytest tests/parity_upstream -m parity_upstream -q
+
+  wheel-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: pip install build twine
+      - name: Build wheel and sdist
+        run: python -m build
+      - name: Check distributions
+        run: twine check dist/*
+      - name: Install wheel in fresh venv
+        run: |
+          python -m venv /tmp/psax-smoke
+          /tmp/psax-smoke/bin/pip install dist/*.whl
+          /tmp/psax-smoke/bin/psax --version
+          /tmp/psax-smoke/bin/psax version
+          /tmp/psax-smoke/bin/python -c "import psax; import psax.stablehlo"

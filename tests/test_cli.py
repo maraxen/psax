@@ -15,6 +15,28 @@ def test_version_command() -> None:
   assert result.stdout.strip()
 
 
+def test_version_flag() -> None:
+  runner = typer.testing.CliRunner()
+  result = runner.invoke(app, ["--version"])
+  assert result.exit_code == 0
+  assert result.stdout.strip()
+  result_v = runner.invoke(app, ["-V"])
+  assert result_v.exit_code == 0
+  assert result_v.stdout.strip() == result.stdout.strip()
+
+
+def test_emit_stablehlo_cli(tmp_path) -> None:
+  out = tmp_path / "out.bin"
+  runner = typer.testing.CliRunner()
+  result = runner.invoke(
+    app,
+    ["emit-stablehlo", "--n", "4", "--edges", "6", "--out", str(out), "--ridge-eps", "1e-12"],
+  )
+  assert result.exit_code == 0
+  assert out.is_file()
+  assert out.stat().st_size > 0
+
+
 def test_export_command(tmp_path) -> None:
   pdb = (
     "ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00  0.00           C\n"

@@ -1,0 +1,43 @@
+# Publish wheels/sdists to PyPI (trusted publishing / OIDC).
+#
+# One-time PyPI setup:
+# 1. Create the "psax" project on PyPI (or TestPyPI first).
+# 2. Publishing → Add a pending trusted publisher → GitHub → this repo → workflow: publish.yml → environment: pypi
+# 3. GitHub repo → Settings → Environments → create "pypi" (optional protection rules).
+#
+name: Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: pip install build twine
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Check distributions
+        run: twine check dist/*
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/

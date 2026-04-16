@@ -11,7 +11,11 @@ import typer
 from psax.io.export import write_pdb_bfactors_per_residue
 from psax.run.pipeline import run_pairwise_psa_from_structures
 
-app = typer.Typer(no_args_is_help=True, add_completion=False, help="PSAX: JAX Protein Strain Analysis")
+app = typer.Typer(
+  invoke_without_command=True,
+  add_completion=False,
+  help="PSAX: JAX Protein Strain Analysis",
+)
 
 
 def _version_string() -> str:
@@ -21,6 +25,27 @@ def _version_string() -> str:
     return version("psax")
   except Exception:
     return "0.0.0"
+
+
+@app.callback()
+def _root(
+  ctx: typer.Context,
+  version: Annotated[
+    bool,
+    typer.Option(
+      "--version",
+      "-V",
+      is_eager=True,
+      help="Print version and exit.",
+    ),
+  ] = False,
+) -> None:
+  if version:
+    typer.echo(_version_string())
+    raise typer.Exit()
+  if ctx.invoked_subcommand is None:
+    typer.echo(ctx.get_help())
+    raise typer.Exit()
 
 
 @app.command("version")
@@ -47,12 +72,13 @@ def cmd_run(
   r_outer: Annotated[float, typer.Option(help="Outer radius (Å) for linear decay weights.")] = 8.0,
   align: Annotated[bool, typer.Option(help="Kabsch-align deformed onto reference before PSA.")] = False,
 ) -> None:
-  """Load two structures, build weights, and compute per-site F and strain (needs proxide; install io extra)."""
+  """Load two structures, build weights, and compute per-site F and strain (needs proxide)."""
   try:
     import proxide  # noqa: F401
   except ImportError as exc:
     typer.echo(
-      "proxide is required for `psax run`. Install with: pip install 'psax[io]'",
+      "proxide is required for `psax run`. Install proxide from source (it is not on PyPI), "
+      "e.g. `pip install /path/to/proxide` in the same environment as psax.",
       err=True,
     )
     raise typer.Exit(code=1) from exc
@@ -86,6 +112,36 @@ def cmd_run(
     scalars = [float(np.linalg.norm(e[i])) for i in range(n)]
     write_pdb_bfactors_per_residue(template_pdb, bfactors_out, scalars, atom_name="CA")
     typer.echo(f"Wrote {bfactors_out}")
+
+
+@app.command("emit-stablehlo")
+def cmd_emit_stablehlo(
+  out: Annotated[Path, typer.Option("--out", "-o", help="Output path for serialized JAX export.")],
+  n_sites: Annotated[int, typer.Option("--n", "-n", help="Static number of sites N (coordinates (N, 3)).")],
+  n_edges: Annotated[int, typer.Option("--edges", "-e", help="Static number of directed edges E.")],
+  method: Annotated[str, typer.Option(help="Per-site solver: solve | lstsq | svd (export-static).")] = "solve",
+  ridge_eps: Annotated[float, typer.Option(help="Tikhonov on D (export-static).")] = 0.0,
+  dtype: Annotated[str, typer.Option(help="Floating dtype: f32 or f64.")] = "f64",
+) -> None:
+  """Serialize the PSA strain pipeline (F → Green–Lagrange → principal eigenvalues) via jax.export."""
+  if method not in ("solve", "lstsq", "svd"):
+    typer.echo("method must be one of: solve, lstsq, svd", err=True)
+    raise typer.Exit(code=1)
+  if dtype.lower() not in ("f32", "f64", "float32", "float64"):
+    typer.echo("dtype must be f32 or f64", err=True)
+    raise typer.Exit(code=1)
+
+  from psax.stablehlo import export_strain_pipeline, save_exported
+
+  exp = export_strain_pipeline(
+    n_sites,
+    n_edges,
+    method=method,  # type: ignore[arg-type]
+    ridge_eps=ridge_eps,
+    dtype=dtype,
+  )
+  save_exported(exp, out)
+  typer.echo(f"Wrote serialized export to {out}")
 
 
 @app.command("export")

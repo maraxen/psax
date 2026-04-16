@@ -1,29 +1,58 @@
 # psax
 
-JAX implementation of **Protein Strain Analysis** (per-site weighted finite strain), aligned with the [Sartori-Lab/PSA](https://github.com/Sartori-Lab/PSA) reference and the [Phys. Rev. X (2024)](references/sartori_leibler_2024_prx.md) paper.
+JAX implementation of **Protein Strain Analysis** (PSA): per-site weighted finite strain and deformation gradients, consistent with the reference implementation [**Sartori-Lab/PSA**](https://github.com/Sartori-Lab/PSA) and the original paper:
+
+> Pablo Sartori and Stanislas Leibler, *Evolutionary conservation of mechanical strain distributions in functional transitions of protein structures*, **Phys. Rev. X** 14, 011042 (2024). **DOI:** [10.1103/PhysRevX.14.011042](https://doi.org/10.1103/PhysRevX.14.011042) (APS: [link.aps.org](https://link.aps.org/doi/10.1103/PhysRevX.14.011042)).
+
+BibTeX and preprint links: [`references/sartori_leibler_2024_prx.md`](references/sartori_leibler_2024_prx.md).
 
 ## Install
 
 ```bash
+pip install psax
+# editable dev
 pip install -e ".[dev]"
-# Optional: structure I/O via proxide (PDB/mmCIF) — not on PyPI; install from your checkout
-pip install -e ".[dev,io]"
-# Optional: parity tests against upstream PSA (pinned git commit in pyproject)
+# optional: parity tests against upstream PSA (pinned git commit)
 pip install -e ".[dev,upstream]"
 ```
 
 Requires Python 3.11+.
 
-### uv / monorepo note
+### Structure I/O (`proxide`)
 
-If this package lives in a **uv workspace** next to a local `proxide` member, `uv` may require a workspace-level source mapping for the optional `io` extra. Add to the **workspace root** `pyproject.toml` (see [uv workspace sources](https://docs.astral.sh/uv/concepts/projects/workspaces/)):
+**proxide** is **not** on PyPI. To run `psax run` or `run_pairwise_psa_from_structures`, install proxide from a local checkout in the same environment:
+
+```bash
+pip install /path/to/proxide
+```
+
+If this repo lives in a **uv workspace** next to a local `proxide` member, add a workspace source mapping (see [uv workspace sources](https://docs.astral.sh/uv/concepts/projects/workspaces/)):
 
 ```toml
 [tool.uv.sources]
 proxide = { workspace = true }
 ```
 
-If you do not use a workspace, `pip install -e ".[dev]"` is enough.
+## PyPI and releases
+
+| Workflow | Purpose |
+|----------|---------|
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Tests, docs, upstream parity, wheel smoke on `main` |
+| [`.github/workflows/publish.yml`](.github/workflows/publish.yml) | Build with `python -m build` and upload to **PyPI** on **GitHub Release** (OIDC trusted publishing) |
+
+Configure **trusted publishing** on PyPI for this repository and workflow, and add a GitHub **Environment** named `pypi` if you use protection rules. Tag releases (e.g. `v0.1.0`) and publish a **GitHub Release** to trigger the workflow (or run it manually via **workflow_dispatch**).
+
+## StableHLO / `jax.export` (AOT)
+
+For deployment and compiler toolchains, psax exposes a thin export layer in [`psax.stablehlo`](src/psax/stablehlo.py): fixed static shapes `(N, 3)` and `(E,)` directed edges, with `method` / `ridge_eps` / `rcond` fixed at export time. Serialized artifacts use JAX’s export format (VHLO / calling-convention version) and are **tied to the JAX version** you built with—see the [JAX export documentation](https://jax.readthedocs.io/en/latest/jax.export.html) and the [OpenXLA StableHLO + JAX tutorial](https://openxla.org/stablehlo/tutorials/jax-export).
+
+CLI:
+
+```bash
+psax emit-stablehlo --n 128 --edges 4096 --out psa_strain.bin
+```
+
+(`run_pairwise_psa` is **not** the export entrypoint: it builds weights outside of `jit`.)
 
 ## Batching ref / design pairs (`vmap`)
 
@@ -46,7 +75,7 @@ E = out.green_lagrange_strain      # (N, 3, 3)
 lam = out.principal_strain_eigenvalues  # (N, 3)
 ```
 
-With structures on disk (requires `psax[io]` / proxide):
+With structures on disk (requires **proxide**):
 
 ```python
 from psax.run.pipeline import run_pairwise_psa_from_structures
@@ -56,17 +85,16 @@ out = run_pairwise_psa_from_structures("ref.pdb", "def.pdb", align_kabsch=False)
 
 ## CLI
 
-After install, the `psax` console script is available:
-
 ```bash
+psax --version   # or -V
 psax version
 psax run --help
-# Needs proxide:
+psax emit-stablehlo --help
 psax run ref.pdb def.pdb -o out.npz --bfactors-out colored.pdb --template-pdb ref.pdb
 psax export template.pdb out.pdb --values "1.0,2.0,3.0"
 ```
 
-The CLI only parses arguments and calls `psax.run.pipeline` / `psax.io.export`.
+The CLI dispatches to `psax.run.pipeline`, `psax.stablehlo`, and `psax.io.export`.
 
 ## Parity & limitations
 
@@ -85,7 +113,6 @@ See `tests/parity_upstream/README.md` for dense vs sparse scope.
 ```bash
 pip install -e ".[docs]"
 sphinx-build -b html docs docs/_build/html
-# or: make -C docs html
 ```
 
 ## Testing & coverage
@@ -95,7 +122,7 @@ pytest
 pytest --cov=psax --cov-report=term-missing
 ```
 
-Markers: `unit`, `parity_numpy`, `parity_upstream`, `io`, `slow` (see `pyproject.toml`).
+Markers: `unit`, `parity_numpy`, `parity_upstream`, `structure_io`, `slow` (see `pyproject.toml`).
 
 ## API sketch
 
@@ -105,10 +132,11 @@ Markers: `unit`, `parity_numpy`, `parity_upstream`, `io`, `slow` (see `pyproject
 - **Energy** (`psax.core.energy`): Saint Venant–Kirchhoff density and unit helpers.
 - **Alignment** (`psax.alignment`): vendored **soft Smith–Waterman / Needleman–Wunsch** (`sequence`), **Kabsch** rigid superposition (`structure`).
 - **Spatial** (`psax.spatial`): cylindrical/spherical coordinates, tensor rotation into cylindrical frame, rough **effective volumes**.
-- **I/O** (`psax.io`, extra `io`): **`load_structure`** via **proxide**, **B-factor** export without BioPython.
+- **I/O** (`psax.io`): **`load_structure`** via **proxide** (optional), **B-factor** export without BioPython.
+- **AOT** (`psax.stablehlo`): **`jax.export`** of the PSA strain pipeline at fixed shapes.
 - **Synthetic tests** (`psax.testing.forms`): rods, twist/spin/radial deformations.
 
-Legacy **global** least-squares \(\mathbf{F}\) (from the prxteinmpnn snapshot) lives under `old_psa` for regression tests only; it is **not** the published per-site PSA.
+Legacy **global** least-squares \(\mathbf{F}\) (from the prxteinmpnn snapshot) lives under `old_psa` for regression tests only; it is **not** the published per-site PSA in [Phys. Rev. X **14**, 011042 (2024)](https://doi.org/10.1103/PhysRevX.14.011042).
 
 ## JAX notes
 
@@ -119,8 +147,26 @@ Legacy **global** least-squares \(\mathbf{F}\) (from the prxteinmpnn snapshot) l
 
 ## Prior art
 
-The `old_psa` package is adapted from **prxteinmpnn**’s PSA helpers (global \(\mathbf{F}\) and dense linear weights).
+The `old_psa` package is adapted from **prxteinmpnn**’s PSA helpers (global \(\mathbf{F}\) and dense linear weights). The **per-site** method implemented in `psax.core` follows [**Sartori-Lab/PSA**](https://github.com/Sartori-Lab/PSA) and [Sartori & Leibler, *Phys. Rev. X* **14**, 011042 (2024)](https://doi.org/10.1103/PhysRevX.14.011042).
 
 ## Citation
 
-See [references/sartori_leibler_2024_prx.md](references/sartori_leibler_2024_prx.md).
+If you use this software in published work, please cite the **PSA paper** (and this codebase if appropriate):
+
+```bibtex
+@article{PhysRevX.14.011042,
+  title = {Evolutionary Conservation of Mechanical Strain Distributions in Functional Transitions of Protein Structures},
+  author = {Sartori, Pablo and Leibler, Stanislas},
+  journal = {Phys. Rev. X},
+  volume = {14},
+  issue = {1},
+  pages = {011042},
+  year = {2024},
+  publisher = {American Physical Society},
+  doi = {10.1103/PhysRevX.14.011042},
+  url = {https://link.aps.org/doi/10.1103/PhysRevX.14.011042}
+}
+```
+
+Reference implementation: [https://github.com/Sartori-Lab/PSA](https://github.com/Sartori-Lab/PSA).  
+More detail: [`references/sartori_leibler_2024_prx.md`](references/sartori_leibler_2024_prx.md).
