@@ -38,8 +38,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install with Sartori-Lab/PSA
-        run: pip install -e ".[dev,upstream]"
+      - name: Install with Sartori-Lab/PSA (VCS install; not in PyPI extras)
+        run: |
+          pip install -e ".[dev]"
+          pip install "psa @ git+https://github.com/Sartori-Lab/PSA.git@a55f44eea3c8165d618cfd607f1c3cebe7535cbb"
       - name: Upstream parity tests
         run: pytest tests/parity_upstream -m parity_upstream -q
 

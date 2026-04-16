@@ -12,8 +12,8 @@ BibTeX and preprint links: [`references/sartori_leibler_2024_prx.md`](references
 pip install psax
 # editable dev
 pip install -e ".[dev]"
-# optional: parity tests against upstream PSA (pinned git commit)
-pip install -e ".[dev,upstream]"
+# optional: parity tests against upstream PSA (install VCS pin separately — not a PyPI extra)
+pip install "psa @ git+https://github.com/Sartori-Lab/PSA.git@a55f44eea3c8165d618cfd607f1c3cebe7535cbb"
 ```
 
 Requires Python 3.11+.
@@ -101,7 +101,7 @@ The CLI dispatches to `psax.run.pipeline`, `psax.stablehlo`, and `psax.io.export
 | What is validated | How |
 |-------------------|-----|
 | JAX vs in-repo NumPy PSA loop | `tests/test_core_parity.py` (`parity_numpy`) |
-| JAX vs **installed** `psa.elastic.deformation_gradient` (dense weights, fp64) | `tests/parity_upstream/` (`parity_upstream`), optional extra `upstream` |
+| JAX vs **installed** `psa.elastic.deformation_gradient` (dense weights, fp64) | `tests/parity_upstream/` (`parity_upstream`), install `psa` from git (see Install) |
 | Symmetrized `D` + solvers vs NumPy reference | Covered indirectly when `ridge_eps=0` matches upstream dense path |
 
 **Not** fully cross-checked here: upstream sparse/Numba dict fast paths, energy/rotation pipelines in PSA, or every PSA strain helper name-for-name—only the dense deformation-gradient path and Green–Lagrange strain built from `F`.

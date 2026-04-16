@@ -1,6 +1,6 @@
 # Upstream parity (`parity_upstream`)
 
-These tests compare **psax** against **Sartori-Lab/PSA** (`psa.elastic`), when `psa` is installed (optional extra `upstream`).
+These tests compare **psax** against **Sartori-Lab/PSA** (`psa.elastic`), when `psa` is installed from git (PyPI packages cannot declare this VCS dependency in extras).
 
 ## Scope
 
@@ -10,7 +10,8 @@ These tests compare **psax** against **Sartori-Lab/PSA** (`psa.elastic`), when `
 ## Running
 
 ```bash
-pip install -e ".[dev,upstream]"
+pip install -e ".[dev]"
+pip install "psa @ git+https://github.com/Sartori-Lab/PSA.git@a55f44eea3c8165d618cfd607f1c3cebe7535cbb"
 pytest tests/parity_upstream -m parity_upstream
 ```
 
