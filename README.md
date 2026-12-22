@@ -134,7 +134,7 @@ Markers: `unit`, `parity_numpy`, `parity_upstream`, `structure_io`, `slow` (see 
 
 - Build a **directed edge list** from a dense weight matrix **outside** `jit` (`psax.graph.edges_from_dense_weight_matrix`).
 - **`deformation_gradient_per_site`**: \(\mathbf{F}_i\) from weighted bond vectors using `jax.ops.segment_sum`, with **`method=`** ``solve`` / ``lstsq`` / ``svd`` and optional **`return_diagnostics`** (condition numbers).
-- **Strain / kinematics** (`psax.core`): Green–Lagrange and small-strain Lagrange, **Euler** strains, **Cauchy–Green invariants**, **principal stretches**, **rotation axis/angle** (polar decomposition).
+- **Strain / kinematics** (`psax.core`): Green–Lagrange and small-strain Lagrange, **Euler** strains, **Cauchy–Green invariants**, **principal stretches**, **rotation axis/angle** (polar decomposition; right-handed axis by default, `axis_convention="psa"` for the PSA component order, which psax returned up to 0.1.1).
 - **Energy** (`psax.core.energy`): Saint Venant–Kirchhoff density and unit helpers.
 - **Alignment** (`psax.alignment`): vendored **soft Smith–Waterman / Needleman–Wunsch** (`sequence`), **Kabsch** rigid superposition (`structure`).
 - **Spatial** (`psax.spatial`): cylindrical/spherical coordinates, tensor rotation into cylindrical frame, rough **effective volumes**.

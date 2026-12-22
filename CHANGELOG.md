@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `rotation_axis_angle_from_deformation_gradient` returns the right-handed axis by default, (Q21 − Q12, Q02 − Q20, Q10 − Q01) normalized, where Q is the orthogonal polar factor; see the docstring for det(Q) < 0. The angle is unchanged. Pass `axis_convention="psa"` for the values returned up to 0.1.1. For existing stored axes: with det(Q) > 0, negate the y and z components to get the new default; with det(Q) < 0, negate the x component.
+
 ## [0.1.1] - 2026-04-16
 
 ### Fixed
