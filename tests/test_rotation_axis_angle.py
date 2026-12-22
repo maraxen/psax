@@ -4,7 +4,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from scipy.linalg import polar as scipy_polar
 
 from psax.core.strain import rotation_axis_angle_from_deformation_gradient as axis_angle
 
@@ -41,7 +40,8 @@ def _reflection(n: np.ndarray) -> np.ndarray:
 
 def _psa_expression(f: np.ndarray) -> tuple[np.ndarray, float]:
   """PSA ``elastic.rotations`` (commit a55f44ee) for a single deformation gradient."""
-  u, _p = scipy_polar(f)
+  w, _s, vt = np.linalg.svd(f)
+  u = w @ vt  # orthogonal polar factor
   if np.linalg.det(u) > 0:
     axis = np.array([u[2, 1] - u[1, 2], u[2, 0] - u[0, 2], u[0, 1] - u[1, 0]])
     angle = np.arccos((np.trace(u) - 1) / 2.0)
