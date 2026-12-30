@@ -22,7 +22,7 @@ from psax.core.strain import (
   rotation_axis_angle_from_deformation_gradient,
 )
 from psax.batch.pairwise import deformation_gradient_per_site_vmap_pairs
-from psax.diagnostics import PSAWarning, rank_deficient_sites
+from psax.diagnostics import PSAWarning, rank_deficient_sites, rank_deficient_sites_traced
 from psax.graph.edges import edges_from_dense_weight_matrix
 from psax.io.sites import AltlocRule, ResidueRule, Selection, SiteTable, load_sites
 from psax.weights.pairwise import (
@@ -193,8 +193,26 @@ def _warn_rank_deficient(marked: np.ndarray) -> None:
       f"{count} of {marked.size} sites are rank-deficient: their neighbours do not span three "
       "directions, so F and everything derived from it is arbitrary there (field rank_deficient)",
       PSAWarning,
-      stacklevel=3,
+      stacklevel=4,
     )
+
+
+def _as_given(x_ref: jnp.ndarray | np.ndarray) -> np.ndarray | None:
+  """The reference in float64, whatever precision JAX runs at; None while it is being traced."""
+  return None if isinstance(x_ref, jax.core.Tracer) else np.asarray(x_ref, dtype=np.float64)
+
+
+def _mark(reference: np.ndarray | None, x_ref: jnp.ndarray, weight_matrix: np.ndarray) -> np.ndarray | jnp.ndarray:
+  """Which sites are rank-deficient, with one warning if the coordinates are known."""
+  # The edges from the matrix again, in NumPy: inside ``jit`` the JAX edge arrays are traced.
+  w = np.array(weight_matrix, dtype=np.float64)
+  np.fill_diagonal(w, 0.0)
+  i, j = np.nonzero(w > 0)
+  if reference is None:
+    return rank_deficient_sites_traced(x_ref, i, j, w[i, j])
+  marked = rank_deficient_sites(reference, i, j, w[i, j])
+  _warn_rank_deficient(marked)
+  return marked
 
 
 def _weights(
@@ -258,11 +276,15 @@ def run_pairwise_psa(
   without neighbours (``ValueError``). Sites whose neighbours do not determine F are marked in
   ``rank_deficient`` and reported by one :class:`~psax.diagnostics.PSAWarning`.
 
+  The function traces under ``jit`` and ``vmap`` when ``weight_matrix`` is given. While the
+  reference is being traced the mark is computed in the working precision and there is no
+  warning, since its values are not known yet.
+
   Returns:
       :class:`PairwisePSAResult` with batched arrays of shape (N, …).
 
   """
-  reference = np.asarray(x_ref, dtype=np.float64)  # as given, whatever precision JAX runs at
+  reference = _as_given(x_ref)
   x_ref = jnp.asarray(x_ref)
   x_def = jnp.asarray(x_def)
   if x_ref.shape != x_def.shape or x_ref.ndim != 2 or x_ref.shape[1] != 3:
@@ -301,10 +323,8 @@ def run_pairwise_psa(
     ew,
     ridge_eps=ridge_eps,
   )
-  marked = rank_deficient_sites(reference, ei, ej, ew)
-  _warn_rank_deficient(marked)
   return PairwisePSAResult(
-    rank_deficient=marked,
+    rank_deficient=_mark(reference, x_ref, weight_matrix),
     x_ref=x_ref,
     x_def=x_def,
     deformation_gradient=f,
@@ -451,7 +471,7 @@ def run_pairwise_psa_batched_shared_graph(
       weight_matrix: Shared ``(N, N)`` nonnegative weights (diagonal ignored).
 
   """
-  reference = np.asarray(x_ref, dtype=np.float64)
+  reference = _as_given(x_ref)
   x_ref = jnp.asarray(x_ref)
   x_def = jnp.asarray(x_def)
   if x_ref.ndim != 3 or x_def.ndim != 3 or x_ref.shape != x_def.shape:
@@ -475,10 +495,8 @@ def run_pairwise_psa_batched_shared_graph(
     edge_batch_mode="shared",
     ridge_eps=ridge_eps,
   )
-  marked = rank_deficient_sites(reference, ei, ej, ew)
-  _warn_rank_deficient(marked)
   return PairwisePSABatchResult(
-    rank_deficient=marked,
+    rank_deficient=_mark(reference, x_ref, weight_matrix),
     x_ref=x_ref,
     x_def=x_def,
     deformation_gradient=f,

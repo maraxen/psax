@@ -193,6 +193,9 @@ def cmd_emit_stablehlo(
   if dtype.lower() not in ("f32", "f64", "float32", "float64"):
     typer.echo("dtype must be f32 or f64", err=True)
     raise typer.Exit(code=1)
+  if n_sites < 1 or n_edges < 1:
+    typer.echo("--n and --edges must each be at least one", err=True)
+    raise typer.Exit(code=1)
 
   from psax.stablehlo import export_strain_pipeline, save_exported
 

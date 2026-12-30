@@ -28,6 +28,12 @@ from psax.core.deformation import SolverMethod, deformation_gradient_per_site
 EdgeBatchMode = Literal["shared", "per_pair"]
 
 
+def _require_pairs(x_ref: jnp.ndarray, x_def: jnp.ndarray) -> None:
+  if x_ref.shape[0] == 0 or x_def.shape[0] == 0:
+    msg = f"there are no pairs to compute: x_ref has shape {x_ref.shape}, x_def {x_def.shape}"
+    raise ValueError(msg)
+
+
 def pairwise_vmap_in_axes(
   edge_batch_mode: EdgeBatchMode,
 ) -> tuple[int | None, int | None, int | None, int | None, int | None]:
@@ -81,6 +87,7 @@ def deformation_gradient_per_site_vmap_pairs(
     return_diagnostics=return_diagnostics,
   )
   in_axes = pairwise_vmap_in_axes(edge_batch_mode)
+  _require_pairs(x_ref, x_def)
   vmapped = jax.vmap(fn, in_axes=in_axes)
   return vmapped(x_ref, x_def, edges_i, edges_j, edge_weights)
 
@@ -149,6 +156,8 @@ def deformation_gradient_per_site_grid_ref_design(
     rcond=rcond,
     return_diagnostics=False,
   )
+
+  _require_pairs(x_ref, x_def)
 
   def one_row(xr: jnp.ndarray) -> jnp.ndarray | tuple[jnp.ndarray, dict[str, jnp.ndarray]]:
     return jax.vmap(lambda xd: fn(xr, xd, edges_i, edges_j, edge_weights))(x_def)

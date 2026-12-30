@@ -17,6 +17,8 @@ from psax.run.pipeline import (
   run_pairwise_psa_batched_shared_graph,
   run_pairwise_psa_from_structures,
 )
+from psax.stablehlo import export_strain_pipeline
+from psax.weights.pairwise import minimal_knn_weights
 from structure_files import backbone_xyz, chain_text, rotation
 
 pytestmark = pytest.mark.unit
@@ -129,6 +131,49 @@ def test_batched_and_kernel_entries_refuse_an_empty_graph() -> None:
     deformation_gradient_per_site(x, x, none, none, np.empty(0))
 
 
+def _empty_requests():
+  from psax import batch
+
+  x = _points(4)
+  i, j, w = np.array([0, 1], np.int32), np.array([1, 0], np.int32), np.ones(2)
+  no_sites, no_pairs = np.empty((0, 3)), np.empty((0, 4, 3))
+  return {
+    "kernel N=0": lambda: deformation_gradient_per_site(no_sites, no_sites, i, j, w),
+    "pairs B=0": lambda: batch.deformation_gradient_per_site_vmap_pairs(no_pairs, no_pairs, i, j, w),
+    "pairs N=0": lambda: batch.deformation_gradient_per_site_vmap_pairs(
+      np.empty((2, 0, 3)), np.empty((2, 0, 3)), i, j, w
+    ),
+    "grid B=0": lambda: batch.deformation_gradient_per_site_grid_ref_design(no_pairs, x[None], i, j, w),
+    "per pair B=0": lambda: batch.deformation_gradient_per_site_batched_edges(
+      no_pairs, no_pairs, np.empty((0, 2), np.int32), np.empty((0, 2), np.int32), np.empty((0, 2))
+    ),
+    "minimal k=0": lambda: minimal_knn_weights(x, 0),
+    "export N=0": lambda: export_strain_pipeline(0, 4),
+    "export E=0": lambda: export_strain_pipeline(4, 0),
+  }
+
+
+@pytest.mark.parametrize(
+  "request_name",
+  ["kernel N=0", "pairs B=0", "pairs N=0", "grid B=0", "per pair B=0", "minimal k=0", "export N=0", "export E=0"],
+)
+def test_the_other_entries_refuse_empty_requests(request_name: str) -> None:
+  with pytest.raises(ValueError, match="no sites|no pairs|neighbour"):
+    _empty_requests()[request_name]()
+
+
+@pytest.mark.parametrize(("sites", "edges"), [("0", "4"), ("4", "0")])
+def test_cli_refuses_an_empty_export(tmp_path: Path, sites: str, edges: str) -> None:
+  out = tmp_path / "x.bin"
+  result = typer.testing.CliRunner().invoke(
+    app, ["emit-stablehlo", "--n", sites, "--edges", edges, "--out", str(out)]
+  )
+  assert result.exit_code == 1
+  assert isinstance(result.exception, SystemExit)
+  assert "at least one" in result.output
+  assert not out.exists()
+
+
 def test_cli_refuses_a_request_without_neighbours(tmp_path: Path) -> None:
   pytest.importorskip("proxide")
   pytest.importorskip("Bio")
@@ -225,6 +270,71 @@ def test_cli_reports_and_writes_the_mark(tmp_path: Path) -> None:
   assert result.output.count("rank-deficient") == 1
   with np.load(out) as data:
     assert_close(data["rank_deficient"], np.ones(24, dtype=bool))
+
+
+# --- tracing ---------------------------------------------------------------------------
+
+
+def _traced_cases():
+  import jax
+
+  x = _points().astype(np.float32)
+  y = x * np.float32(1.02)
+  w = 1.0 - np.eye(12)
+
+  def single(a, b, **options):
+    return run_pairwise_psa(a, b, weight_matrix=w, **options)
+
+  def batched(a, b):
+    return run_pairwise_psa_batched_shared_graph(a, b, weight_matrix=w)
+
+  def both(fn, a, b):
+    out = jax.jit(lambda p, q: (fn(p, q).deformation_gradient, fn(p, q).rank_deficient))(a, b)
+    return out, fn(a, b)
+
+  def deformed_only(fn, a, b, **options):
+    traced = jax.jit(lambda q: (fn(a, q, **options).deformation_gradient, fn(a, q, **options).rank_deficient))
+    return traced(b), fn(a, b, **options)
+
+  return {
+    "single, both traced": lambda: both(single, x, y),
+    "single, deformed traced": lambda: deformed_only(single, x, y),
+    "single, aligned": lambda: deformed_only(single, x, y, align_kabsch=True),
+    "batched, both traced": lambda: both(batched, x[None], y[None]),
+    "batched, deformed traced": lambda: deformed_only(batched, x[None], y[None]),
+  }
+
+
+@pytest.mark.parametrize(
+  "case",
+  [
+    "single, both traced",
+    "single, deformed traced",
+    "single, aligned",
+    "batched, both traced",
+    "batched, deformed traced",
+  ],
+)
+def test_the_array_functions_still_trace_under_jit(case: str) -> None:
+  (f, marked), plain = _traced_cases()[case]()
+  assert_close(f, plain.deformation_gradient, atol=1e-5)
+  assert_close(marked, plain.rank_deficient)
+
+
+def test_marks_are_also_computed_for_a_traced_reference() -> None:
+  import jax
+
+  x, w = _star(np.array([[3.0, 0, 0], [0, 3, 0], [0, 0, 3]]))
+  marked = jax.jit(lambda a: run_pairwise_psa(a, a, weight_matrix=w).rank_deficient)(x.astype(np.float32))
+  assert_close(marked, np.array([False, True, True, True]))
+
+
+def test_a_site_with_a_coordinate_that_is_not_finite_is_marked() -> None:
+  x = _points()
+  x[0, 0] = np.nan
+  with pytest.warns(PSAWarning, match="12 of 12"):
+    out = run_pairwise_psa(x, x, weight_matrix=1.0 - np.eye(12))
+  assert_close(out.rank_deficient, np.ones(12, dtype=bool))
 
 
 # --- matches that may be wrong ---------------------------------------------------------

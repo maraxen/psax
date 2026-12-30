@@ -61,6 +61,9 @@ def minimal_knn_weights(xyz: np.ndarray, k: int, *, ties: str = "psa") -> np.nda
   if ties not in ("psa", "index"):
     msg = f"ties must be 'psa' or 'index', got {ties!r}"
     raise ValueError(msg)
+  if k < 1:
+    msg = f"the neighbour count must be at least 1, got {k}"
+    raise ValueError(msg)
   xyz = np.asarray(xyz, dtype=np.float64)
   n = xyz.shape[0]
   d2 = np.sum((xyz[:, None, :] - xyz[None, :, :]) ** 2, axis=-1)
