@@ -1,0 +1,82 @@
+"""Small constructed structure files for loader, matching and pipeline tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+BACKBONE = ("N", "CA", "C", "O")
+
+
+def atom_line(
+  serial: int,
+  name: str,
+  res_name: str,
+  chain: str,
+  number: int,
+  xyz,
+  *,
+  icode: str = " ",
+  altloc: str = " ",
+  occupancy: float = 1.0,
+  record: str = "ATOM",
+) -> str:
+  """One fixed-column PDB coordinate record."""
+  field = name if len(name) == 4 else f" {name:<3}"
+  return (
+    f"{record:<6}{serial:>5} {field}{altloc}{res_name:>3} {chain}{number:>4}{icode}   "
+    f"{xyz[0]:8.3f}{xyz[1]:8.3f}{xyz[2]:8.3f}{occupancy:6.2f}{0.0:6.2f}          {name[0]:>2}\n"
+  )
+
+
+def backbone_xyz(n_residues: int, *, shift=(0.0, 0.0, 0.0)) -> np.ndarray:
+  """``(n_residues, 4, 3)`` N, CA, C, O positions with C(i)-N(i+1) distances of 1.33 A."""
+  out = np.zeros((n_residues, 4, 3))
+  for r in range(n_residues):
+    for a in range(4):
+      t = r * 3 + a
+      angle = np.radians(t * 100.0 / 3.0)
+      out[r, a] = (2.0 * np.cos(angle), 2.0 * np.sin(angle), 0.5 * t)
+    out[r, 3] = out[r, 2] + (1.2, 0.0, 0.0)
+    if r:
+      out[r] += out[r - 1, 2] + (0.0, 0.0, 1.33) - out[r, 0]
+  return out + np.asarray(shift, dtype=float)
+
+
+def chain_text(
+  xyz: np.ndarray,
+  *,
+  chain: str = "A",
+  res_names: list[str] | None = None,
+  numbers: list[int] | None = None,
+  omit: set[tuple[int, str]] = frozenset(),
+  first_serial: int = 1,
+) -> str:
+  """PDB records for one chain; ``omit`` holds ``(residue position, atom name)`` pairs."""
+  n = xyz.shape[0]
+  res_names = res_names or ["ALA"] * n
+  numbers = numbers or list(range(1, n + 1))
+  lines = []
+  serial = first_serial
+  for r in range(n):
+    for a, name in enumerate(BACKBONE):
+      if (r, name) not in omit:
+        lines.append(atom_line(serial, name, res_names[r], chain, numbers[r], xyz[r, a]))
+        serial += 1
+  return "".join(lines)
+
+
+def write_models(path: Path, models: list[str]) -> Path:
+  """Write one PDB file with a MODEL block per entry."""
+  path.write_text("".join(f"MODEL     {i + 1:>4}\n{text}ENDMDL\n" for i, text in enumerate(models)))
+  return path
+
+
+def rotation(axis, degrees: float) -> np.ndarray:
+  """Rotation matrix about ``axis`` (Rodrigues)."""
+  n = np.asarray(axis, dtype=float)
+  n = n / np.linalg.norm(n)
+  k = np.array([[0, -n[2], n[1]], [n[2], 0, -n[0]], [-n[1], n[0], 0]])
+  t = np.radians(degrees)
+  return np.eye(3) + np.sin(t) * k + (1 - np.cos(t)) * k @ k

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `align_kabsch=True` (single and batched) moved the deformed structure the wrong way, doubling a rigid rotation instead of removing it.
+- `load_structure` left residues that lack a selected atom at the origin and used them as sites. They are now left out; `backbone` needs all of N, CA, C and O.
+- `load_structure` returned a stacked array for a file with several models. It now loads one, chosen with `model` (default 0).
+- `run_pairwise_psa_from_structures` paired rows by position without looking at them. It now refuses when chain name, number or insertion code differ.
+
 ### Changed
 
 - `rotation_axis_angle_from_deformation_gradient` returns the right-handed axis by default, (Q21 − Q12, Q02 − Q20, Q10 − Q01) normalized, where Q is the orthogonal polar factor; see the docstring for det(Q) < 0. The angle is unchanged. Pass `axis_convention="psa"` for the values returned up to 0.1.1. For existing stored axes: with det(Q) > 0, negate the y and z components to get the new default; with det(Q) < 0, negate the x component.

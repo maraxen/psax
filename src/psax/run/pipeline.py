@@ -14,7 +14,7 @@ from psax.core.deformation import deformation_gradient_per_site
 from psax.core.strain import green_lagrange_strain, principal_strain_eigenvalues
 from psax.batch.pairwise import deformation_gradient_per_site_vmap_pairs
 from psax.graph.edges import edges_from_dense_weight_matrix
-from psax.io.loading import load_structure
+from psax.io.loading import PSAStructure, load_structure
 from psax.weights.pairwise import linear_weights_two_structure_average
 
 
@@ -98,7 +98,7 @@ def run_pairwise_psa(
     raise ValueError(msg)
 
   if align_kabsch:
-    r, t = kabsch_rotation_translation(x_ref, x_def, weights=align_weights)
+    r, t = kabsch_rotation_translation(x_def, x_ref, weights=align_weights)
     x_def = apply_rigid(x_def, r, t)
 
   if weight_matrix is None:
@@ -127,6 +127,24 @@ def run_pairwise_psa(
   )
 
 
+def _require_same_residues(s_ref: PSAStructure, s_def: PSAStructure) -> None:
+  """Raise unless row ``i`` has the same chain name, number and insertion code in both."""
+  identity = [
+    np.stack([s.chain_id, np.asarray(s.residue_index).astype(str), s.insertion_code], axis=1)
+    for s in (s_ref, s_def)
+  ]
+  different = np.flatnonzero((identity[0] != identity[1]).any(axis=1))
+  if different.size:
+    i = int(different[0])
+    first, second = ("/".join(rows[i]) for rows in identity)
+    msg = (
+      f"{different.size} of {len(identity[0])} rows are not the same residue in the two files "
+      f"(first: row {i}, reference {first!r}, deformed {second!r}, as chain/number/insertion code). "
+      "Sites are paired by position, so the rows must agree."
+    )
+    raise ValueError(msg)
+
+
 def run_pairwise_psa_from_structures(
   ref_path: str,
   def_path: str,
@@ -151,6 +169,7 @@ def run_pairwise_psa_from_structures(
       f"elsewhere if sequences differ."
     )
     raise ValueError(msg)
+  _require_same_residues(s_ref, s_def)
   return run_pairwise_psa(s_ref.coordinates, s_def.coordinates, **kwargs)
 
 
@@ -210,7 +229,7 @@ def jax_vmap_kabsch_pairs(
   x_def: jnp.ndarray,
   align_weights: jnp.ndarray | np.ndarray | None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-  """Batched weighted Kabsch: for each ``b``, align ``x_def[b]`` onto ``x_ref[b]``."""
+  """Batched weighted Kabsch: for each ``b``, the ``(R, t)`` that moves ``x_def[b]`` onto ``x_ref[b]``."""
   vw = align_weights
   if vw is not None:
     vw = jnp.asarray(vw)
@@ -222,7 +241,7 @@ def jax_vmap_kabsch_pairs(
     xd: jnp.ndarray,
     w: jnp.ndarray | None,
   ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    return kabsch_rotation_translation(xr, xd, weights=w)
+    return kabsch_rotation_translation(xd, xr, weights=w)
 
   if vw is None:
     return jax.vmap(lambda xr, xd: one(xr, xd, None))(x_ref, x_def)
