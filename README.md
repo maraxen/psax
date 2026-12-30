@@ -81,13 +81,21 @@ E = out.green_lagrange_strain      # (N, 3, 3)
 lam = out.principal_strain_eigenvalues  # (N, 3)
 ```
 
-With structures on disk (requires **proxide**):
+With structures on disk (requires **proxide**, and Biopython for matching: `pip install 'psax[match]'`):
 
 ```python
 from psax.run.pipeline import run_pairwise_psa_from_structures
 
-out = run_pairwise_psa_from_structures("ref.pdb", "def.pdb", align_kabsch=False)
+out = run_pairwise_psa_from_structures(
+  "ref.pdb", "def.pdb", chains=["A"], chain_map={"A": "B"}, weights="intersect", radius=10.0
+)
+out.squared_stretches  # (N, 3)
+out.rotation_angle     # (N,), radians
+out.energy_density     # (N,)
+out.ref_labels.number  # which residue each row is; also out.def_labels
 ```
+
+Sites are matched by aligning each chain's sequence, so the two files may differ in length and numbering. Which residues and atoms count follows [Sartori-Lab/PSA](https://github.com/Sartori-Lab/PSA) by default: standard amino acids bonded into a peptide, with a CA that has no alternate location. `residues`, `altloc`, `selection` and `pairing` change that (see `run_pairwise_psa_from_structures`).
 
 ## CLI
 
@@ -96,9 +104,11 @@ psax --version   # or -V
 psax version
 psax run --help
 psax emit-stablehlo --help
-psax run ref.pdb def.pdb -o out.npz --bfactors-out colored.pdb --template-pdb ref.pdb
+psax run ref.pdb def.pdb -o out.npz --chain-map A=B --weights intersect --radius 10
 psax export template.pdb out.pdb --values "1.0,2.0,3.0"
 ```
+
+`psax run --bfactors-out colored.pdb --template-pdb sites.pdb` writes one value per CA record, so the template's CA records must be exactly the matched reference sites.
 
 The CLI dispatches to `psax.run.pipeline`, `psax.stablehlo`, and `psax.io.export`.
 

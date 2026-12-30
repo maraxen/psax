@@ -5,6 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 
 
+def pdb_residue_identities(path: str | Path, atom_name: str = "CA") -> list[tuple[str, int, str]]:
+  """``(chain, number, insertion code)`` of each record that the B-factor writer would fill."""
+  target = atom_name.strip().upper()
+  return [
+    (line[21].strip(), int(line[22:26]), line[26].strip())
+    for line in Path(path).read_text().splitlines()
+    if line.startswith(("ATOM", "HETATM")) and len(line) >= 66 and line[12:16].strip().upper() == target
+  ]
+
+
 def write_pdb_bfactors_per_residue(
   template_pdb: str | Path,
   output_pdb: str | Path,

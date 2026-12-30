@@ -16,7 +16,7 @@ def edges_from_dense_weight_matrix(
 
   For each pair (i, j) with i != j and W_ij > min_weight, emit one edge contributing
   to site ``i``'s neighborhood sum (matches PSA ``intermediate_matrixes`` iteration
-  over weight dict keys).
+  over weight dict keys). Edges are in row-major order.
 
   Args:
       weight_matrix: (N, N) numpy array.
@@ -28,24 +28,12 @@ def edges_from_dense_weight_matrix(
 
   """
   w = np.asarray(weight_matrix, dtype=np.float64)
-  n = w.shape[0]
-  ei, ej, ww = [], [], []
-  for i in range(n):
-    for j in range(n):
-      if exclude_self and i == j:
-        continue
-      if w[i, j] > min_weight:
-        ei.append(i)
-        ej.append(j)
-        ww.append(w[i, j])
-  if not ei:
-    return (
-      jnp.zeros((0,), dtype=jnp.int32),
-      jnp.zeros((0,), dtype=jnp.int32),
-      jnp.zeros((0,), dtype=jnp.float64),
-    )
+  active = w > min_weight
+  if exclude_self:
+    np.fill_diagonal(active, False)
+  ei, ej = np.nonzero(active)
   return (
     jnp.array(ei, dtype=jnp.int32),
     jnp.array(ej, dtype=jnp.int32),
-    jnp.array(ww, dtype=jnp.float64),
+    jnp.array(w[ei, ej], dtype=jnp.float64),
   )

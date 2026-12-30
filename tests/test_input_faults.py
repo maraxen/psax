@@ -81,4 +81,4 @@ def test_pairing_by_position_refuses_different_identities(loader, tmp_path: Path
   ref.write_text(chain_text(backbone_xyz(6)))
   dfm.write_text(chain_text(backbone_xyz(6), **change))
   with pytest.raises(ValueError, match="not the same residue"):
-    run_pairwise_psa_from_structures(str(ref), str(dfm))
+    run_pairwise_psa_from_structures(str(ref), str(dfm), pairing="position")

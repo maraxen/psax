@@ -8,7 +8,7 @@ from typing import Annotated
 import numpy as np
 import typer
 
-from psax.io.export import write_pdb_bfactors_per_residue
+from psax.io.export import pdb_residue_identities, write_pdb_bfactors_per_residue
 from psax.run.pipeline import run_pairwise_psa_from_structures
 
 app = typer.Typer(
@@ -67,12 +67,27 @@ def cmd_run(
     Path | None,
     typer.Option("--template-pdb", help="Template for B-factor column copy (usually same as reference)."),
   ] = None,
-  selection: Annotated[str, typer.Option(help="CA or backbone")] = "CA",
-  r_inner: Annotated[float, typer.Option(help="Inner radius (Å) for linear decay weights.")] = 6.0,
-  r_outer: Annotated[float, typer.Option(help="Outer radius (Å) for linear decay weights.")] = 8.0,
+  selection: Annotated[str, typer.Option(help="CA, CAB, backbone (4 sites), backbone_mean or all.")] = "CA",
+  chains: Annotated[str | None, typer.Option(help="Reference chain names, comma separated.")] = None,
+  chain_map: Annotated[
+    str | None,
+    typer.Option("--chain-map", help="Reference=deformed chain names, e.g. 'A=B,B=A'."),
+  ] = None,
+  pairing: Annotated[str, typer.Option(help="sequence (needs Biopython) or position.")] = "sequence",
+  residues: Annotated[str, typer.Option(help="psa or any_with_ca.")] = "psa",
+  altloc: Annotated[str, typer.Option(help="psa or highest_occupancy.")] = "psa",
+  ref_model: Annotated[int, typer.Option(help="Model of the reference file, from 0.")] = 0,
+  def_model: Annotated[int, typer.Option(help="Model of the deformed file, from 0.")] = 0,
+  weights: Annotated[str, typer.Option(help="linear, intersect, union or minimal.")] = "linear",
+  r_inner: Annotated[float, typer.Option(help="Inner radius (Å) of linear weights.")] = 6.0,
+  r_outer: Annotated[float, typer.Option(help="Outer radius (Å) of linear weights.")] = 8.0,
+  radius: Annotated[float, typer.Option(help="Cutoff (Å) of intersect and union weights.")] = 6.0,
+  neighbors: Annotated[int, typer.Option(help="Neighbour count of minimal weights.")] = 3,
+  axis_convention: Annotated[str, typer.Option(help="Rotation axis: right_handed or psa.")] = "right_handed",
+  x64: Annotated[bool, typer.Option("--x64", help="Compute in float64 (default float32).")] = False,
   align: Annotated[bool, typer.Option(help="Kabsch-align deformed onto reference before PSA.")] = False,
 ) -> None:
-  """Load two structures, build weights, and compute per-site F and strain (needs proxide)."""
+  """Load two structures, match their sites, and compute per-site strain and rotation (needs proxide)."""
   try:
     import proxide  # noqa: F401
   except ImportError as exc:
@@ -87,29 +102,68 @@ def cmd_run(
     typer.echo("--bfactors-out requires --template-pdb", err=True)
     raise typer.Exit(code=1)
 
-  sel: str = selection
-  if sel not in ("CA", "backbone"):
-    typer.echo("selection must be 'CA' or 'backbone'", err=True)
-    raise typer.Exit(code=1)
+  if x64:
+    import jax
 
-  result = run_pairwise_psa_from_structures(
-    str(ref),
-    str(deformed),
-    selection=sel,  # type: ignore[arg-type]
-    r_inner=r_inner,
-    r_outer=r_outer,
-    align_kabsch=align,
-  )
+    jax.config.update("jax_enable_x64", True)
+
+  try:
+    mapping = None
+    if chain_map is not None:
+      items = [item.split("=") for item in chain_map.split(",")]
+      if any(len(item) != 2 for item in items) or len({item[0] for item in items}) != len(items):
+        msg = f"--chain-map takes 'ref=def' pairs with each reference chain once, got {chain_map!r}"
+        raise ValueError(msg)
+      mapping = dict(items)
+    result = run_pairwise_psa_from_structures(
+      str(ref),
+      str(deformed),
+      selection=selection,  # type: ignore[arg-type]
+      chains=None if chains is None else chains.split(","),
+      chain_map=mapping,
+      pairing=pairing,  # type: ignore[arg-type]
+      residues=residues,  # type: ignore[arg-type]
+      altloc=altloc,  # type: ignore[arg-type]
+      ref_model=ref_model,
+      def_model=def_model,
+      weights=weights,
+      r_inner=r_inner,
+      r_outer=r_outer,
+      radius=radius,
+      neighbors=neighbors,
+      axis_convention=axis_convention,
+      align_kabsch=align,
+    )
+  except (ValueError, ImportError) as exc:
+    typer.echo(str(exc), err=True)
+    raise typer.Exit(code=1) from exc
+
+  for side, dropped in (("reference", result.ref_dropped), ("deformed", result.def_dropped)):
+    if dropped:
+      typer.echo(f"{len(dropped)} residues of the {side} file give no site", err=True)
+  for side, unmatched in (("reference", result.unmatched_ref_chains), ("deformed", result.unmatched_def_chains)):
+    if unmatched:
+      typer.echo(f"Unmatched {side} chains: {', '.join(unmatched)}", err=True)
+
+  if bfactors_out is not None and template_pdb is not None:
+    labels = result.ref_labels
+    sites = list(zip(labels.chain.tolist(), labels.number.tolist(), labels.icode.tolist()))
+    if selection not in ("CA", "backbone_mean") or pdb_residue_identities(template_pdb, "CA") != sites:
+      typer.echo(
+        "--bfactors-out writes one value per CA record of the template in order, so the template's "
+        "CA records must be exactly the matched reference sites (selection CA or backbone_mean). "
+        "They are not, and values would land on other residues; nothing was written.",
+        err=True,
+      )
+      raise typer.Exit(code=1)
 
   if out is not None:
     np.savez_compressed(out, **result.as_numpy_dict())
     typer.echo(f"Wrote {out}")
 
   if bfactors_out is not None and template_pdb is not None:
-    n = int(result.x_ref.shape[0])
     # Scalar summary: Frobenius norm of Green–Lagrange strain per site
-    e = np.asarray(result.green_lagrange_strain)
-    scalars = [float(np.linalg.norm(e[i])) for i in range(n)]
+    scalars = np.linalg.norm(np.asarray(result.green_lagrange_strain), axis=(1, 2)).tolist()
     write_pdb_bfactors_per_residue(template_pdb, bfactors_out, scalars, atom_name="CA")
     typer.echo(f"Wrote {bfactors_out}")
 
