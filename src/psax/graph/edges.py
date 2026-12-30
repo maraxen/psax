@@ -32,6 +32,12 @@ def edges_from_dense_weight_matrix(
   if exclude_self:
     np.fill_diagonal(active, False)
   ei, ej = np.nonzero(active)
+  if ei.size == 0:
+    msg = (
+      "no pair of sites has a weight above the threshold, so every site would have no neighbour; "
+      "check the cutoff, the neighbour count or the weight matrix"
+    )
+    raise ValueError(msg)
   return (
     jnp.array(ei, dtype=jnp.int32),
     jnp.array(ej, dtype=jnp.int32),

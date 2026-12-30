@@ -9,11 +9,13 @@ matched. The alignment itself is Biopython's ``PairwiseAligner``.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
 
+from psax.diagnostics import PSAWarning
 from psax.io.sites import SiteTable
 
 
@@ -51,6 +53,60 @@ def _chain_pairs(
     elif name in def_chains and name not in targets:
       pairs.append((name, name))
   return pairs
+
+
+def check_chain_map(ref: SiteTable, deformed: SiteTable, chain_map: Mapping[str, str]) -> None:
+  """Raise ``ValueError`` if ``chain_map`` names an absent chain or uses a target twice."""
+  _chain_pairs(
+    list(dict.fromkeys(ref.res_chain.tolist())),
+    list(dict.fromkeys(deformed.res_chain.tolist())),
+    chain_map,
+  )
+
+
+def _isolated(at_ref: np.ndarray, at_def: np.ndarray) -> np.ndarray:
+  """Aligned pairs in a run of one or two that a gap separates from the rest of the alignment."""
+  starts = np.concatenate([[True], (np.diff(at_ref) != 1) | (np.diff(at_def) != 1)])
+  run = np.cumsum(starts) - 1
+  if at_ref.size == 0 or run[-1] == 0:
+    return np.zeros(at_ref.size, dtype=bool)
+  return np.bincount(run)[run] <= 2
+
+
+def _doubts(
+  ref: SiteTable,
+  deformed: SiteTable,
+  chain_pair: tuple[str, str],
+  ref_residues: np.ndarray,
+  def_residues: np.ndarray,
+  matched: np.ndarray,
+) -> list[str]:
+  """What looks wrong about one aligned chain pair; ``matched`` marks the pairs that give sites.
+
+  Two rules. A matched pair is reported when it lies in a run of at most two aligned
+  residues, consecutive in both sequences, with a gap between that run and the rest (a
+  truncated chain can end with its last residue paired far away). The chain pair is reported
+  when fewer than half of its matched residues share the commonest difference between the two
+  residue numbers (a constant renumbering has one difference everywhere and is not reported).
+  """
+  name = f"chain {chain_pair[0]}" if chain_pair[0] == chain_pair[1] else f"chains {chain_pair[0]}/{chain_pair[1]}"
+  found = []
+  far = np.flatnonzero(_isolated(ref_residues, def_residues) & matched)
+  if far.size:
+    shown = [
+      f"{ref.res_chain[a]}:{ref.res_resname[a]}{ref.res_number[a]}{ref.res_icode[a]} with "
+      f"{deformed.res_chain[b]}:{deformed.res_resname[b]}{deformed.res_number[b]}{deformed.res_icode[b]}"
+      for a, b in zip(ref_residues[far[:3]], def_residues[far[:3]])
+    ]
+    found.append(f"{name}: {far.size} matched pair(s) stand apart from the alignment ({'; '.join(shown)})")
+  offsets = deformed.res_number[def_residues[matched]] - ref.res_number[ref_residues[matched]]
+  if offsets.size:
+    common = np.unique(offsets, return_counts=True)[1].max()
+    if 2 * common < offsets.size:
+      found.append(
+        f"{name}: only {common} of {offsets.size} matched residues share one offset between the two numberings"
+      )
+  return found
 
 
 def _aligned_residues(ref_sequence: str, def_sequence: str) -> tuple[np.ndarray, np.ndarray]:
@@ -98,6 +154,10 @@ def match_sites(
     residues are aligned (equal or not) and they have the same atom name. PSA instead pairs
     the two selected atom lists by position, which can shift if the lists differ.
 
+  A :class:`~psax.diagnostics.PSAWarning` is raised, and the matching kept, when a matched
+  pair stands apart from the rest of the alignment or the numbering of most matched residues
+  has no common offset (the rules are in ``_doubts``).
+
   Raises:
     ImportError: without Biopython.
     ValueError: for an unusable ``chain_map``, or if no site matches.
@@ -107,11 +167,13 @@ def match_sites(
   pairs = _chain_pairs(ref_chains, def_chains, dict(chain_map or {}))
 
   def_residue_of = np.full(len(ref.res_chain), -1, dtype=np.int64)
+  aligned = []
   for ref_name, def_name in pairs:
     ref_rows = np.flatnonzero(ref.res_chain == ref_name)
     def_rows = np.flatnonzero(deformed.res_chain == def_name)
     at_ref, at_def = _aligned_residues("".join(ref.res_letter[ref_rows]), "".join(deformed.res_letter[def_rows]))
     def_residue_of[ref_rows[at_ref]] = def_rows[at_def]
+    aligned.append(((ref_name, def_name), ref_rows[at_ref], def_rows[at_def]))
 
   names = np.unique(np.concatenate([ref.atom_name, deformed.atom_name]))
   def_key = deformed.residue * len(names) + np.searchsorted(names, deformed.atom_name)
@@ -122,6 +184,19 @@ def match_sites(
   if order.size == 0:
     msg = f"no site matches between the two files (chains aligned: {pairs or 'none'})"
     raise ValueError(msg)
+  with_site = np.zeros(len(ref.res_chain), dtype=bool)
+  with_site[ref.residue[ref_index]] = True
+  doubts = [
+    doubt
+    for chain_pair, ref_residues, def_residues in aligned
+    for doubt in _doubts(ref, deformed, chain_pair, ref_residues, def_residues, with_site[ref_residues])
+  ]
+  if doubts:
+    warnings.warn(
+      "check this matching, the sites are paired as aligned: " + "; ".join(doubts),
+      PSAWarning,
+      stacklevel=2,
+    )
   return Matching(
     ref_index=ref_index[order],
     def_index=def_index[order],

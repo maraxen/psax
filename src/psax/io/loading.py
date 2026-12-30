@@ -32,7 +32,7 @@ def load_structure(
   path: str,
   *,
   selection: Literal["CA", "backbone"] = "CA",
-  chains: list[int] | None = None,
+  chains: list[str] | list[int] | None = None,
   use_jax: bool = True,
   model: int = 0,
 ) -> PSAStructure:
@@ -40,9 +40,11 @@ def load_structure(
 
   Residues that lack a selected atom (CA, or any of N, CA, C, O for ``backbone``) are left
   out, so no coordinate is ever a placeholder. ``model`` is the position of the model in the
-  file, counted from 0.
+  file, counted from 0. ``chains`` are chain names, or chain indices as proxide numbers them.
 
-  Raises ImportError if proxide is not installed (install ``psax[io]``).
+  Raises ImportError if proxide is not installed (install it from source; see the README), and
+  ValueError for a chain that is not in the file, a model that does not exist or a request
+  that leaves no residue.
   """
   try:
     from proxide.io.parsing import parse_structure
@@ -91,7 +93,19 @@ def load_structure(
   if atom_mask is not None:
     keep = (np.asarray(atom_mask)[:, needed] > 0).all(axis=1)
   if chains is not None:
-    keep &= np.isin(np.asarray(chain_index), np.asarray(chains))
+    by_name = all(isinstance(c, str) for c in chains)
+    if not chains or not (by_name or all(isinstance(c, (int, np.integer)) for c in chains)):
+      msg = f"chains must be a non-empty list of chain names, or of chain indices, got {chains!r}"
+      raise ValueError(msg)
+    present = chain_id if by_name else np.asarray(chain_index)
+    absent = [c for c in chains if c not in set(present.tolist())]
+    if absent:
+      msg = f"{path} has no chain {absent}; chains are {sorted(set(present.tolist()))}"
+      raise ValueError(msg)
+    keep &= np.isin(present, np.asarray(chains))
+  if not keep.any():
+    msg = f"{path} gives no residue with the atoms of selection {selection!r}"
+    raise ValueError(msg)
   if not keep.all():
     xyz = xyz[keep]
     mask = mask[keep]

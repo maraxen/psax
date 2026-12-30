@@ -14,9 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Results carry `squared_stretches`, `rotation_angle`, `rotation_axis`, `energy_density` and the edge list; results from files also carry labels for both files, the chains aligned and the residues left out. All of it is in `as_numpy_dict()` or on the result object.
 - `run_pairwise_psa` takes `weights` (`linear`, `intersect`, `union`, `minimal`), `radius`, `neighbors` and `axis_convention`; `psax run` has the matching options, and `--chains`, `--chain-map`, `--pairing`, `--residues`, `--altloc`, `--ref-model`, `--def-model` and `--x64`.
 
+- Results carry `rank_deficient`, True at sites whose reference neighbours do not span three directions (smallest eigenvalue of the neighbour matrix at most 1e-6 of the largest). The numbers there are returned as before, and are arbitrary; one `psax.diagnostics.PSAWarning` gives the count.
+- `match_sites` warns (`PSAWarning`) when a matched pair stands apart from the rest of the alignment, or when the two numberings have no common offset over most matched residues. The matching is unchanged.
+- `NOTICE.md` with the notices of Sartori-Lab/PSA and Biopython.
+
 ### Changed
 
-- `run_pairwise_psa_from_structures` and `psax run` read files through `load_sites` and match residues by sequence (`pairing="position"` pairs rows in order). Residues and atoms count as in Sartori-Lab/PSA unless `residues` or `altloc` say otherwise, `backbone` means four sites per residue (the former mean is `backbone_mean`), and `chains` takes chain names, not indices.
+- **Results change: `run_pairwise_psa_from_structures` and `psax run` now weight neighbours by `intersect` with a cutoff of 6 Å**, the default of PSA's weight function, instead of `linear` 6/8. Pass `weights="linear"` (`--weights linear`) for the former weighting. `run_pairwise_psa` on arrays keeps `linear`.
+- A weight setting that the chosen method does not use (`r_inner` with `intersect`, `radius` with `linear`, any of them with `weight_matrix`) is an error; `r_inner`, `r_outer`, `radius`, `neighbors` and `weights` now default to None, meaning the method's own default.
+- A request without sites, matches or any neighbour raises `ValueError`, in the loaders, the pipeline functions, `edges_from_dense_weight_matrix`, `deformation_gradient_per_site` (empty edge list) and the command line. A single site without neighbours is computed and marked.
+- **`jax_vmap_kabsch_pairs(x_ref, x_def, weights)` returns the opposite transform**: the `(R, t)` that moves `x_def` onto `x_ref`, to be applied to `x_def`. Code that applied it to `x_ref` gets different numbers without an error.
+- `PSAStructure` has two more fields, `chain_id` and `insertion_code` (7 in all): unpacking it into five names fails.
+- `PairwisePSAResult` and `PairwisePSABatchResult` have new required fields (`squared_stretches`, `rotation_angle`, `rotation_axis`, `energy_density`, `edges_i`, `edges_j`, `edge_weights`, `rank_deficient`), so code that constructs them must supply these.
+- `load_structure(chains=...)` takes chain names as well as indices, and raises for a chain that is not in the file.
+- `chain_map` raises for a name that is not in the files, or a key outside `chains`.
+- `run_pairwise_psa_from_structures` and `psax run` read files through `load_sites` and match residues by sequence (`pairing="position"` pairs rows in order). Residues and atoms count as in Sartori-Lab/PSA unless `residues` or `altloc` say otherwise (so modified residues such as MSE are left out, and listed in `ref_dropped` / `def_dropped`),  `backbone` means four sites per residue (the former mean is `backbone_mean`), and `chains` takes chain names, not indices.
 - `minimal_knn_weights` takes one neighbour per distinct distance and none at distance zero, as PSA does; `ties="index"` takes equal distances too.
 - `psax run --bfactors-out` refuses a template whose CA records are not exactly the matched reference sites.
 - `rotation_axis_angle_from_deformation_gradient` returns the right-handed axis by default, (Q21 − Q12, Q02 − Q20, Q10 − Q01) normalized, where Q is the orthogonal polar factor; see the docstring for det(Q) < 0. The angle is unchanged. Pass `axis_convention="psa"` for the values returned up to 0.1.1. For existing stored axes: with det(Q) > 0, negate the y and z components to get the new default; with det(Q) < 0, negate the x component.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import partial
@@ -11,7 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from psax.alignment.matching import match_sites
+from psax.alignment.matching import check_chain_map, match_sites
 from psax.alignment.structure import apply_rigid, kabsch_rotation_translation
 from psax.core.deformation import deformation_gradient_per_site
 from psax.core.energy import saint_venant_kirchhoff_energy_density
@@ -21,6 +22,7 @@ from psax.core.strain import (
   rotation_axis_angle_from_deformation_gradient,
 )
 from psax.batch.pairwise import deformation_gradient_per_site_vmap_pairs
+from psax.diagnostics import PSAWarning, rank_deficient_sites
 from psax.graph.edges import edges_from_dense_weight_matrix
 from psax.io.sites import AltlocRule, ResidueRule, Selection, SiteTable, load_sites
 from psax.weights.pairwise import (
@@ -85,6 +87,7 @@ _ARRAY_FIELDS = (
   "edges_i",
   "edges_j",
   "edge_weights",
+  "rank_deficient",
 )
 
 
@@ -104,6 +107,7 @@ class PairwisePSABatchResult:
   edges_i: jnp.ndarray
   edges_j: jnp.ndarray
   edge_weights: jnp.ndarray
+  rank_deficient: np.ndarray
 
   def as_numpy_dict(self) -> dict[str, np.ndarray]:
     """Every array as ``numpy``, suitable for ``np.savez``."""
@@ -116,6 +120,9 @@ class PairwisePSAResult:
 
   Row ``i`` of every per-site array is the site ``ref_labels[i]`` / ``def_labels[i]``. The
   labels and the fields after them are filled only when the pair came from files.
+  ``rank_deficient[i]`` is True where the reference neighbours of site ``i`` do not determine
+  F (see :func:`psax.diagnostics.rank_deficient_sites`): the values there are returned as
+  computed, but they are arbitrary.
   """
 
   x_ref: jnp.ndarray
@@ -130,6 +137,7 @@ class PairwisePSAResult:
   edges_i: jnp.ndarray
   edges_j: jnp.ndarray
   edge_weights: jnp.ndarray
+  rank_deficient: np.ndarray
   ref_labels: SiteLabels | None = None
   def_labels: SiteLabels | None = None
   chain_pairs: tuple[tuple[str, str], ...] = ()
@@ -147,6 +155,48 @@ class PairwisePSAResult:
     return out
 
 
+_METHOD_SETTINGS = {
+  "linear": ("r_inner", "r_outer"),
+  "intersect": ("radius",),
+  "union": ("radius",),
+  "minimal": ("neighbors",),
+}
+
+
+def _choose_weights(weight_matrix: np.ndarray | None, weights: str | None, settings: dict) -> str | None:
+  """The weight method to build, or None when a matrix is given; refuses settings it would ignore."""
+  given = [name for name, value in settings.items() if value is not None]
+  if weight_matrix is not None:
+    extra = ([f"weights={weights!r}"] if weights is not None else []) + given
+    if extra:
+      msg = f"give either weight_matrix or {', '.join(extra)}, not both"
+      raise ValueError(msg)
+    return None
+  method = weights or "linear"
+  if method not in _METHOD_SETTINGS:
+    msg = f"weights must be 'linear', 'intersect', 'union' or 'minimal', got {method!r}"
+    raise ValueError(msg)
+  unused = [name for name in given if name not in _METHOD_SETTINGS[method]]
+  if unused:
+    msg = (
+      f"{', '.join(unused)} does not apply to weights={method!r}, which takes "
+      f"{', '.join(_METHOD_SETTINGS[method])}"
+    )
+    raise ValueError(msg)
+  return method
+
+
+def _warn_rank_deficient(marked: np.ndarray) -> None:
+  count = int(marked.sum())
+  if count:
+    warnings.warn(
+      f"{count} of {marked.size} sites are rank-deficient: their neighbours do not span three "
+      "directions, so F and everything derived from it is arbitrary there (field rank_deficient)",
+      PSAWarning,
+      stacklevel=3,
+    )
+
+
 def _weights(
   x_ref: jnp.ndarray,
   x_def: jnp.ndarray,
@@ -162,11 +212,8 @@ def _weights(
     built = intersect_binary_weights(x_ref, x_def, radius)
   elif method == "union":
     built = union_binary_weights(x_ref, x_def, radius)
-  elif method == "minimal":
-    built = minimal_knn_weights(np.asarray(x_ref), neighbors)
   else:
-    msg = f"weights must be 'linear', 'intersect', 'union' or 'minimal', got {method!r}"
-    raise ValueError(msg)
+    built = minimal_knn_weights(np.asarray(x_ref), neighbors)
   return np.asarray(built, dtype=np.float64)
 
 
@@ -175,14 +222,14 @@ def run_pairwise_psa(
   x_def: jnp.ndarray | np.ndarray,
   *,
   weight_matrix: np.ndarray | None = None,
-  r_inner: float = 6.0,
-  r_outer: float = 8.0,
+  r_inner: float | None = None,
+  r_outer: float | None = None,
   ridge_eps: float = 0.0,
   align_kabsch: bool = False,
   align_weights: jnp.ndarray | np.ndarray | None = None,
-  weights: WeightMethod = "linear",
-  radius: float = 6.0,
-  neighbors: int = 3,
+  weights: WeightMethod | None = None,
+  radius: float | None = None,
+  neighbors: int | None = None,
   axis_convention: str = "right_handed",
 ) -> PairwisePSAResult:
   """Compute per-site **F** and everything derived from it (see :func:`strain_readouts`).
@@ -194,38 +241,56 @@ def run_pairwise_psa(
       x_ref: Reference coordinates (N, 3).
       x_def: Deformed coordinates (N, 3), same length as ``x_ref``.
       weight_matrix: Optional dense (N, N) nonnegative weights (diagonal ignored); replaces
-          ``weights`` and its parameters.
-      r_inner, r_outer: Decay radii of ``weights="linear"`` (PSA: 6 and 8).
+          ``weights`` and its parameters, which must then be left out.
+      r_inner, r_outer: Decay radii of ``weights="linear"``, default 6 and 8.
       ridge_eps: Tikhonov on each site's D matrix (passed to the solver).
       align_kabsch: If True, superpose deformed onto reference first.
       align_weights: Optional (N,) positive weights for Kabsch.
-      weights: ``"linear"`` (default; average of the two structures), ``"intersect"``,
-          ``"union"`` (0/1 weights within ``radius``; PSA's own default method is
-          intersect at 6, and its README uses 10) or ``"minimal"`` (``neighbors`` nearest
-          in the reference).
-      radius: Cutoff of ``intersect`` and ``union``.
-      neighbors: Neighbour count of ``minimal``.
+      weights: ``"linear"`` (default here; average of the two structures), ``"intersect"``,
+          ``"union"`` (0/1 weights within ``radius``) or ``"minimal"`` (``neighbors`` nearest
+          in the reference). :func:`run_pairwise_psa_from_structures` defaults to
+          ``"intersect"``, as PSA does.
+      radius: Cutoff of ``intersect`` and ``union``, default 6.
+      neighbors: Neighbour count of ``minimal``, default 3.
       axis_convention: Passed to the rotation axis, ``"right_handed"`` or ``"psa"``.
+
+  A setting that the chosen method does not use is refused, as is a request without sites or
+  without neighbours (``ValueError``). Sites whose neighbours do not determine F are marked in
+  ``rank_deficient`` and reported by one :class:`~psax.diagnostics.PSAWarning`.
 
   Returns:
       :class:`PairwisePSAResult` with batched arrays of shape (N, …).
 
   """
+  reference = np.asarray(x_ref, dtype=np.float64)  # as given, whatever precision JAX runs at
   x_ref = jnp.asarray(x_ref)
   x_def = jnp.asarray(x_def)
   if x_ref.shape != x_def.shape or x_ref.ndim != 2 or x_ref.shape[1] != 3:
     msg = "x_ref and x_def must be (N, 3) with the same shape"
     raise ValueError(msg)
-  if weight_matrix is not None and weights != "linear":
-    msg = f"give either weight_matrix or weights={weights!r}, not both"
+  if x_ref.shape[0] == 0:
+    msg = "there are no sites to compute"
     raise ValueError(msg)
+  method = _choose_weights(
+    weight_matrix,
+    weights,
+    {"r_inner": r_inner, "r_outer": r_outer, "radius": radius, "neighbors": neighbors},
+  )
 
   if align_kabsch:
     r, t = kabsch_rotation_translation(x_def, x_ref, weights=align_weights)
     x_def = apply_rigid(x_def, r, t)
 
-  if weight_matrix is None:
-    weight_matrix = _weights(x_ref, x_def, weights, r_inner, r_outer, radius, neighbors)
+  if method is not None:
+    weight_matrix = _weights(
+      x_ref,
+      x_def,
+      method,
+      6.0 if r_inner is None else r_inner,
+      8.0 if r_outer is None else r_outer,
+      6.0 if radius is None else radius,
+      3 if neighbors is None else neighbors,
+    )
 
   ei, ej, ew = edges_from_dense_weight_matrix(weight_matrix)
   f = deformation_gradient_per_site(
@@ -236,7 +301,10 @@ def run_pairwise_psa(
     ew,
     ridge_eps=ridge_eps,
   )
+  marked = rank_deficient_sites(reference, ei, ej, ew)
+  _warn_rank_deficient(marked)
   return PairwisePSAResult(
+    rank_deficient=marked,
     x_ref=x_ref,
     x_def=x_def,
     deformation_gradient=f,
@@ -303,6 +371,8 @@ def run_pairwise_psa_from_structures(
       chains: Reference chain names to keep; all if None. The deformed file is restricted to
           the chains these pair with.
       chain_map: ``{reference chain name: deformed chain name}``; never changed.
+      weights: As for :func:`run_pairwise_psa` (passed in ``**kwargs``), but the default here
+          is ``"intersect"`` at 6 Angstrom, the default of PSA's own weight function.
       pairing: ``"sequence"`` (default, see :func:`psax.alignment.matching.match_sites`) or
           ``"position"``, which pairs rows in order and refuses unless chain, number,
           insertion code and atom name agree.
@@ -323,12 +393,16 @@ def run_pairwise_psa_from_structures(
     msg = f"chains are named by letter (for example ['A']), got {chains!r}"
     raise TypeError(msg)
   mapping = dict(chain_map or {})
+  if chains is not None and set(mapping) - set(chains):
+    msg = f"chain_map has keys that are not in chains={chains!r}: {sorted(set(mapping) - set(chains))}"
+    raise ValueError(msg)
+  if kwargs.get("weight_matrix") is None and kwargs.get("weights") is None:
+    kwargs["weights"] = "intersect"
   options = {"selection": selection, "residues": residues, "altloc": altloc}
   ref = load_sites(ref_path, chains=chains, model=ref_model, **options)
   def_chains = None if chains is None else [mapping.get(c, c) for c in chains]
-  if chains is not None:
-    mapping = {a: b for a, b in mapping.items() if a in chains}
   deformed = load_sites(def_path, chains=def_chains, model=def_model, **options)
+  check_chain_map(ref, deformed, mapping)
 
   if pairing == "sequence":
     matched = match_sites(ref, deformed, chain_map=mapping)
@@ -377,10 +451,14 @@ def run_pairwise_psa_batched_shared_graph(
       weight_matrix: Shared ``(N, N)`` nonnegative weights (diagonal ignored).
 
   """
+  reference = np.asarray(x_ref, dtype=np.float64)
   x_ref = jnp.asarray(x_ref)
   x_def = jnp.asarray(x_def)
   if x_ref.ndim != 3 or x_def.ndim != 3 or x_ref.shape != x_def.shape:
     msg = "x_ref and x_def must be (B, N, 3) with identical shapes"
+    raise ValueError(msg)
+  if x_ref.shape[0] == 0 or x_ref.shape[1] == 0:
+    msg = f"there are no sites to compute: x_ref has shape {x_ref.shape}"
     raise ValueError(msg)
 
   if align_kabsch:
@@ -397,7 +475,10 @@ def run_pairwise_psa_batched_shared_graph(
     edge_batch_mode="shared",
     ridge_eps=ridge_eps,
   )
+  marked = rank_deficient_sites(reference, ei, ej, ew)
+  _warn_rank_deficient(marked)
   return PairwisePSABatchResult(
+    rank_deficient=marked,
     x_ref=x_ref,
     x_def=x_def,
     deformation_gradient=f,

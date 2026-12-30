@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from typing import Annotated
 
 import numpy as np
 import typer
 
+from psax.diagnostics import PSAWarning
 from psax.io.export import pdb_residue_identities, write_pdb_bfactors_per_residue
 from psax.run.pipeline import run_pairwise_psa_from_structures
 
@@ -78,11 +80,11 @@ def cmd_run(
   altloc: Annotated[str, typer.Option(help="psa or highest_occupancy.")] = "psa",
   ref_model: Annotated[int, typer.Option(help="Model of the reference file, from 0.")] = 0,
   def_model: Annotated[int, typer.Option(help="Model of the deformed file, from 0.")] = 0,
-  weights: Annotated[str, typer.Option(help="linear, intersect, union or minimal.")] = "linear",
-  r_inner: Annotated[float, typer.Option(help="Inner radius (Å) of linear weights.")] = 6.0,
-  r_outer: Annotated[float, typer.Option(help="Outer radius (Å) of linear weights.")] = 8.0,
-  radius: Annotated[float, typer.Option(help="Cutoff (Å) of intersect and union weights.")] = 6.0,
-  neighbors: Annotated[int, typer.Option(help="Neighbour count of minimal weights.")] = 3,
+  weights: Annotated[str, typer.Option(help="intersect, union, linear or minimal.")] = "intersect",
+  r_inner: Annotated[float | None, typer.Option(help="Inner radius (Å) of linear weights [6].")] = None,
+  r_outer: Annotated[float | None, typer.Option(help="Outer radius (Å) of linear weights [8].")] = None,
+  radius: Annotated[float | None, typer.Option(help="Cutoff (Å) of intersect and union weights [6].")] = None,
+  neighbors: Annotated[int | None, typer.Option(help="Neighbour count of minimal weights [3].")] = None,
   axis_convention: Annotated[str, typer.Option(help="Rotation axis: right_handed or psa.")] = "right_handed",
   x64: Annotated[bool, typer.Option("--x64", help="Compute in float64 (default float32).")] = False,
   align: Annotated[bool, typer.Option(help="Kabsch-align deformed onto reference before PSA.")] = False,
@@ -107,6 +109,7 @@ def cmd_run(
 
     jax.config.update("jax_enable_x64", True)
 
+  caught: list[warnings.WarningMessage] = []
   try:
     mapping = None
     if chain_map is not None:
@@ -115,28 +118,34 @@ def cmd_run(
         msg = f"--chain-map takes 'ref=def' pairs with each reference chain once, got {chain_map!r}"
         raise ValueError(msg)
       mapping = dict(items)
-    result = run_pairwise_psa_from_structures(
-      str(ref),
-      str(deformed),
-      selection=selection,  # type: ignore[arg-type]
-      chains=None if chains is None else chains.split(","),
-      chain_map=mapping,
-      pairing=pairing,  # type: ignore[arg-type]
-      residues=residues,  # type: ignore[arg-type]
-      altloc=altloc,  # type: ignore[arg-type]
-      ref_model=ref_model,
-      def_model=def_model,
-      weights=weights,
-      r_inner=r_inner,
-      r_outer=r_outer,
-      radius=radius,
-      neighbors=neighbors,
-      axis_convention=axis_convention,
-      align_kabsch=align,
-    )
+    with warnings.catch_warnings(record=True) as caught:
+      warnings.simplefilter("always", PSAWarning)
+      result = run_pairwise_psa_from_structures(
+        str(ref),
+        str(deformed),
+        selection=selection,  # type: ignore[arg-type]
+        chains=None if chains is None else chains.split(","),
+        chain_map=mapping,
+        pairing=pairing,  # type: ignore[arg-type]
+        residues=residues,  # type: ignore[arg-type]
+        altloc=altloc,  # type: ignore[arg-type]
+        ref_model=ref_model,
+        def_model=def_model,
+        weights=weights,
+        r_inner=r_inner,
+        r_outer=r_outer,
+        radius=radius,
+        neighbors=neighbors,
+        axis_convention=axis_convention,
+        align_kabsch=align,
+      )
   except (ValueError, ImportError) as exc:
     typer.echo(str(exc), err=True)
     raise typer.Exit(code=1) from exc
+
+  for warning in caught:
+    if issubclass(warning.category, PSAWarning):
+      typer.echo(f"Warning: {warning.message}", err=True)
 
   for side, dropped in (("reference", result.ref_dropped), ("deformed", result.def_dropped)):
     if dropped:

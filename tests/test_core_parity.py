@@ -10,6 +10,7 @@ from psax.graph.edges import edges_from_dense_weight_matrix
 from psax.weights.pairwise import linear_decay_weights, linear_weights_two_structure_average
 
 from reference_psa_numpy import deformation_gradient_dense_numpy, green_lagrange_numpy
+from checks import assert_all, assert_close
 
 pytestmark = pytest.mark.parity_numpy
 
@@ -32,7 +33,7 @@ def test_deformation_gradient_matches_numpy(numpy_rng: np.random.Generator, n: i
     ridge_eps=1e-12,
   )
   f_np = deformation_gradient_dense_numpy(weights, x_ref, x_def)
-  assert np.allclose(np.asarray(f_jax), f_np, rtol=1e-9, atol=1e-10)
+  assert_close(np.asarray(f_jax), f_np, rtol=1e-9, atol=1e-10)
 
 
 def test_green_lagrange_matches_numpy_batch() -> None:
@@ -40,7 +41,7 @@ def test_green_lagrange_matches_numpy_batch() -> None:
   f_np = np.random.default_rng(0).standard_normal((n, 3, 3))
   e_jax = green_lagrange_strain(jnp.asarray(f_np))
   e_np = np.stack([green_lagrange_numpy(f_np[i]) for i in range(n)])
-  assert np.allclose(np.asarray(e_jax), e_np, rtol=1e-6, atol=1e-7)
+  assert_close(np.asarray(e_jax), e_np, rtol=1e-6, atol=1e-7)
 
 
 def test_linear_weights_average_matches_manual() -> None:
@@ -50,7 +51,7 @@ def test_linear_weights_average_matches_manual() -> None:
   w1 = linear_decay_weights(x_ref, 1.0, 2.0)
   w2 = linear_decay_weights(x_def, 1.0, 2.0)
   expected = (w1 + w2) / 2.0
-  assert jnp.allclose(w_avg, expected)
+  assert_close(w_avg, expected, rtol=1e-5, atol=1e-8)
 
 
 def test_principal_strain_shape() -> None:
@@ -58,4 +59,4 @@ def test_principal_strain_shape() -> None:
   e = green_lagrange_strain(f)
   lam = principal_strain_eigenvalues(e)
   assert lam.shape == (3,)
-  assert jnp.all(lam > 0)
+  assert_all(lam > 0)

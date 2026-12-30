@@ -73,6 +73,27 @@ def write_models(path: Path, models: list[str]) -> Path:
   return path
 
 
+def mmcif_models(models: list[np.ndarray], *, chain: str = "bb", first_number: int = 11) -> str:
+  """mmCIF text with one model per ``(n_residues, 4, 3)`` array, all alanine."""
+  columns = (
+    "group_PDB id type_symbol label_atom_id label_alt_id label_comp_id label_asym_id label_seq_id "
+    "pdbx_PDB_ins_code Cartn_x Cartn_y Cartn_z occupancy B_iso_or_equiv auth_seq_id auth_asym_id "
+    "pdbx_PDB_model_num"
+  ).split()
+  text = "data_t\nloop_\n" + "".join(f"_atom_site.{c}\n" for c in columns)
+  serial = 1
+  for model, xyz in enumerate(models, start=1):
+    for r in range(len(xyz)):
+      for a, name in enumerate(BACKBONE):
+        x, y, z = xyz[r, a]
+        text += (
+          f"ATOM {serial} {name[0]} {name} . ALA A {r + 1} ? {x:.3f} {y:.3f} {z:.3f} 1.0 0.0 "
+          f"{r + first_number} {chain} {model}\n"
+        )
+        serial += 1
+  return text + "#\n"
+
+
 def rotation(axis, degrees: float) -> np.ndarray:
   """Rotation matrix about ``axis`` (Rodrigues)."""
   n = np.asarray(axis, dtype=float)

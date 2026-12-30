@@ -7,6 +7,7 @@ import pytest
 
 from psax.run.pipeline import run_pairwise_psa, run_pairwise_psa_batched_shared_graph
 from structure_files import backbone_xyz, chain_text, rotation, write_models
+from checks import assert_all, assert_close
 
 pytestmark = pytest.mark.unit
 
@@ -20,15 +21,15 @@ def _rigid_pair() -> tuple[np.ndarray, np.ndarray]:
 def test_superposition_moves_deformed_onto_reference() -> None:
   x_ref, x_def = _rigid_pair()
   out = run_pairwise_psa(x_ref, x_def, align_kabsch=True, r_inner=20.0, r_outer=30.0)
-  np.testing.assert_allclose(out.x_def, x_ref, atol=1e-9)
-  np.testing.assert_allclose(out.deformation_gradient, np.broadcast_to(np.eye(3), (12, 3, 3)), atol=1e-9)
+  assert_close(out.x_def, x_ref, rtol=1e-7, atol=1e-9)
+  assert_close(out.deformation_gradient, np.broadcast_to(np.eye(3), (12, 3, 3)), rtol=1e-7, atol=1e-9)
 
 
 def test_batched_superposition_moves_deformed_onto_reference() -> None:
   x_ref, x_def = _rigid_pair()
   w = 1.0 - np.eye(12)
   out = run_pairwise_psa_batched_shared_graph(x_ref[None], x_def[None], weight_matrix=w, align_kabsch=True)
-  np.testing.assert_allclose(out.x_def[0], x_ref, atol=1e-9)
+  assert_close(out.x_def[0], x_ref, rtol=1e-7, atol=1e-9)
 
 
 @pytest.fixture
@@ -45,7 +46,7 @@ def test_residue_without_the_selected_atom_is_not_a_site(loader, tmp_path: Path)
   out = loader(str(path))
   assert out.coordinates.shape == (5, 3)
   assert np.asarray(out.residue_index).tolist() == [1, 2, 4, 5, 6]
-  assert np.all(np.asarray(out.mask) > 0)
+  assert_all(np.asarray(out.mask) > 0)
 
 
 def test_backbone_mean_needs_all_four_atoms(loader, tmp_path: Path) -> None:
@@ -59,8 +60,8 @@ def test_backbone_mean_needs_all_four_atoms(loader, tmp_path: Path) -> None:
 def test_file_with_several_models_loads_one(loader, tmp_path: Path, second_length: int) -> None:
   first, second = backbone_xyz(6), backbone_xyz(second_length, shift=(0.0, 5.0, 0.0))
   path = write_models(tmp_path / "two.pdb", [chain_text(first), chain_text(second)])
-  np.testing.assert_allclose(loader(str(path)).coordinates, first[:, 1], atol=1e-3)
-  np.testing.assert_allclose(loader(str(path), model=1).coordinates, second[:, 1], atol=1e-3)
+  assert_close(loader(str(path)).coordinates, first[:, 1], rtol=1e-7, atol=1e-3)
+  assert_close(loader(str(path), model=1).coordinates, second[:, 1], rtol=1e-7, atol=1e-3)
 
 
 def test_model_outside_the_file_is_refused(loader, tmp_path: Path) -> None:

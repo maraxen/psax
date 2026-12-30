@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from psax.core.strain import rotation_axis_angle_from_deformation_gradient as axis_angle
+from checks import assert_close
 
 pytestmark = pytest.mark.unit
 
@@ -58,9 +59,9 @@ def test_proper_axis_and_angle(raw_axis, theta) -> None:
   r = _rotation(n, theta)
   axis, angle = axis_angle(jnp.asarray(r @ STRETCH))
   axis = np.asarray(axis)
-  assert np.allclose(axis, n, rtol=0.0, atol=1e-8)
-  assert np.allclose(r @ axis, axis, rtol=0.0, atol=1e-8)
-  assert np.allclose(_rotation(axis, float(angle)), r, rtol=0.0, atol=1e-7)
+  assert_close(axis, n, rtol=0.0, atol=1e-8)
+  assert_close(r @ axis, axis, rtol=0.0, atol=1e-8)
+  assert_close(_rotation(axis, float(angle)), r, rtol=0.0, atol=1e-7)
 
 
 @pytest.mark.parametrize("theta", ANGLES)
@@ -71,10 +72,10 @@ def test_improper_axis_and_angle(raw_axis, theta) -> None:
   assert np.linalg.det(s) < 0
   axis, angle = axis_angle(jnp.asarray(s @ STRETCH))
   axis = np.asarray(axis)
-  assert np.allclose(axis, n, rtol=0.0, atol=1e-8)
-  assert np.allclose(s @ axis, -axis, rtol=0.0, atol=1e-8)
+  assert_close(axis, n, rtol=0.0, atol=1e-8)
+  assert_close(s @ axis, -axis, rtol=0.0, atol=1e-8)
   rebuilt = _rotation(axis, float(angle)) @ _reflection(axis)
-  assert np.allclose(rebuilt, s, rtol=0.0, atol=1e-7)
+  assert_close(rebuilt, s, rtol=0.0, atol=1e-7)
 
 
 @pytest.mark.parametrize("f", [np.eye(3), STRETCH], ids=["identity", "pure_stretch"])
@@ -115,15 +116,15 @@ def test_batched_equals_looped(convention) -> None:
   angles = np.stack([np.asarray(t) for _, t in looped])
   vmapped = jax.vmap(lambda x: axis_angle(x, axis_convention=convention))(f)
   for axis_b, angle_b in (vmapped, axis_angle(f, axis_convention=convention)):
-    assert np.allclose(np.asarray(axis_b), axes, rtol=0.0, atol=1e-12)
-    assert np.allclose(np.asarray(angle_b), angles, rtol=0.0, atol=1e-12)
+    assert_close(np.asarray(axis_b), axes, rtol=0.0, atol=1e-12)
+    assert_close(np.asarray(angle_b), angles, rtol=0.0, atol=1e-12)
 
 
 def test_psa_convention_matches_written_out_expression() -> None:
   for f in _mixed_batch():
     axis, angle = axis_angle(jnp.asarray(f), axis_convention="psa")
     expected_axis, expected_angle = _psa_expression(f)
-    assert np.allclose(np.asarray(axis), expected_axis, rtol=0.0, atol=1e-10)
+    assert_close(np.asarray(axis), expected_axis, rtol=0.0, atol=1e-10)
     assert float(angle) == pytest.approx(expected_angle, abs=1e-10)
 
 
@@ -131,7 +132,7 @@ def test_psa_convention_stored_example() -> None:
   """Rotation about (1, 2, 3) / sqrt(14); components are (x, -y, -z) of that axis."""
   r = _rotation(_unit((1.0, 2.0, 3.0)), 1.0)
   axis, _ = axis_angle(jnp.asarray(r), axis_convention="psa")
-  assert np.allclose(np.asarray(axis), np.array([1.0, -2.0, -3.0]) / np.sqrt(14.0))
+  assert_close(np.asarray(axis), np.array([1.0, -2.0, -3.0]) / np.sqrt(14.0), rtol=1e-5, atol=1e-8)
 
 
 def test_unknown_convention_raises() -> None:

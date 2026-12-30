@@ -50,6 +50,9 @@ def deformation_gradient_per_site(
 
   """
   num_sites = x_ref.shape[0]
+  if edges_i.shape[0] == 0:  # shapes are static, so this is decided while tracing
+    msg = "no edges: every site would have no neighbour"
+    raise ValueError(msg)
   d_x = x_ref[edges_j] - x_ref[edges_i]
   d_x_def = x_def[edges_j] - x_def[edges_i]
   w = edge_weights[:, None, None]

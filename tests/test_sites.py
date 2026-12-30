@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from structure_files import atom_line, backbone_xyz, chain_text, write_models
+from checks import assert_close
+from structure_files import atom_line, backbone_xyz, chain_text, mmcif_models, write_models
 
 pytest.importorskip("proxide")
 from psax.io import sites  # noqa: E402
@@ -28,7 +29,7 @@ def test_table_carries_names_numbers_and_coordinates(tmp_path: Path) -> None:
   assert out.res_name.tolist() == ["ALA", "GLY", "SER"]
   assert out.atom_name.tolist() == ["CA"] * 3
   assert out.altloc.tolist() == [""] * 3
-  np.testing.assert_allclose(out.coords, xyz[:, 1], atol=1e-3)
+  assert_close(out.coords, xyz[:, 1], rtol=1e-7, atol=1e-3)
 
 
 def test_chains_are_sorted_by_name_and_selected_by_name(tmp_path: Path) -> None:
@@ -113,7 +114,7 @@ def test_selections(tmp_path: Path) -> None:
   assert sites.load_sites(path, selection="backbone").atom_name.tolist() == ["N", "CA", "C", "O"] * 2
   assert sites.load_sites(path, selection="all").atom_name.tolist()[-1] == "CB"
   mean = sites.load_sites(path, selection="backbone_mean")
-  np.testing.assert_allclose(mean.coords, xyz.mean(axis=1), atol=1e-3)
+  assert_close(mean.coords, xyz.mean(axis=1), rtol=1e-7, atol=1e-3)
 
 
 def test_models(tmp_path: Path) -> None:
@@ -125,21 +126,7 @@ def test_models(tmp_path: Path) -> None:
 
 
 def test_mmcif_models_and_author_numbering(tmp_path: Path) -> None:
-  columns = (
-    "group_PDB id type_symbol label_atom_id label_alt_id label_comp_id label_asym_id label_seq_id "
-    "pdbx_PDB_ins_code Cartn_x Cartn_y Cartn_z occupancy B_iso_or_equiv auth_seq_id auth_asym_id "
-    "pdbx_PDB_model_num"
-  ).split()
-  text = "data_t\nloop_\n" + "".join(f"_atom_site.{c}\n" for c in columns)
-  serial = 1
-  for model, length in ((1, 3), (2, 2)):
-    xyz = backbone_xyz(length)
-    for r in range(length):
-      for a, name in enumerate(("N", "CA", "C", "O")):
-        x, y, z = xyz[r, a]
-        text += f"ATOM {serial} {name[0]} {name} . ALA A {r + 1} ? {x:.3f} {y:.3f} {z:.3f} 1.0 0.0 {r + 11} bb {model}\n"
-        serial += 1
-  path = _write(tmp_path, text + "#\n", "two.cif")
+  path = _write(tmp_path, mmcif_models([backbone_xyz(3), backbone_xyz(2)]), "two.cif")
   first = sites.load_sites(path)
   assert first.chain.tolist() == ["bb"] * 3
   assert first.number.tolist() == [11, 12, 13]

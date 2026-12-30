@@ -6,12 +6,13 @@ import numpy as np
 from psax.core.deformation import deformation_gradient_per_site
 from psax.core.solvers import symmetrize_3x3
 from psax.graph.edges import edges_from_dense_weight_matrix
+from checks import assert_all, assert_close
 
 
 def test_symmetrize() -> None:
   a = jnp.array([[1.0, 2.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
   s = symmetrize_3x3(a)
-  assert jnp.allclose(s, s.swapaxes(-1, -2))
+  assert_close(s, s.swapaxes(-1, -2), rtol=1e-5, atol=1e-8)
 
 
 def test_lstsq_no_nan_on_rank_deficient() -> None:
@@ -33,7 +34,7 @@ def test_lstsq_no_nan_on_rank_deficient() -> None:
     ridge_eps=1e-10,
     method="lstsq",
   )
-  assert jnp.all(jnp.isfinite(f))
+  assert_all(jnp.isfinite(f))
 
 
 def test_diagnostics_cond() -> None:
