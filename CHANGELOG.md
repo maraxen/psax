@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `psax.io.sites.load_sites`: one site table per file (chain name, number, insertion code, residue name, atom name, alternate location, coordinates), with the residue and alternate-atom rules of Sartori-Lab/PSA as defaults and the selections `CA`, `CAB`, `backbone` (four sites per residue), `all` and `backbone_mean`.
+- `psax.alignment.matching.match_sites`: match the sites of two files by global sequence alignment, as Sartori-Lab/PSA does, with an optional `chain_map` from reference to deformed chain names. Needs Biopython, in the new extra `psax[match]`.
+
 ### Fixed
 
 - `align_kabsch=True` (single and batched) moved the deformed structure the wrong way, doubling a rigid rotation instead of removing it.
