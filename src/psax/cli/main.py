@@ -103,6 +103,9 @@ def cmd_run(
   if bfactors_out is not None and template_pdb is None:
     typer.echo("--bfactors-out requires --template-pdb", err=True)
     raise typer.Exit(code=1)
+  if bfactors_out is not None and not template_pdb.is_file():
+    typer.echo(f"no such file: {template_pdb}", err=True)
+    raise typer.Exit(code=1)
 
   if x64:
     import jax
@@ -139,7 +142,7 @@ def cmd_run(
         axis_convention=axis_convention,
         align_kabsch=align,
       )
-  except (ValueError, ImportError) as exc:
+  except (ValueError, ImportError, OSError) as exc:
     typer.echo(str(exc), err=True)
     raise typer.Exit(code=1) from exc
 
@@ -234,6 +237,10 @@ def cmd_export(
   if values is not None and values_file is not None:
     typer.echo("Use only one of --values or --values-file", err=True)
     raise typer.Exit(code=1)
+  for given in (template_pdb, values_file):
+    if given is not None and not given.is_file():
+      typer.echo(f"no such file: {given}", err=True)
+      raise typer.Exit(code=1)
 
   if values is not None:
     b_list = [float(x.strip()) for x in values.split(",") if x.strip()]

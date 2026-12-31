@@ -172,7 +172,7 @@ def _choose_weights(weight_matrix: np.ndarray | None, weights: str | None, setti
       msg = f"give either weight_matrix or {', '.join(extra)}, not both"
       raise ValueError(msg)
     return None
-  method = weights or "linear"
+  method = weights or "intersect"
   if method not in _METHOD_SETTINGS:
     msg = f"weights must be 'linear', 'intersect', 'union' or 'minimal', got {method!r}"
     raise ValueError(msg)
@@ -182,6 +182,8 @@ def _choose_weights(weight_matrix: np.ndarray | None, weights: str | None, setti
       f"{', '.join(unused)} does not apply to weights={method!r}, which takes "
       f"{', '.join(_METHOD_SETTINGS[method])}"
     )
+    if {"r_inner", "r_outer"} & set(unused):
+      msg += "; for linear weights pass weights='linear' (--weights linear)"
     raise ValueError(msg)
   return method
 
@@ -260,14 +262,14 @@ def run_pairwise_psa(
       x_def: Deformed coordinates (N, 3), same length as ``x_ref``.
       weight_matrix: Optional dense (N, N) nonnegative weights (diagonal ignored); replaces
           ``weights`` and its parameters, which must then be left out.
-      r_inner, r_outer: Decay radii of ``weights="linear"``, default 6 and 8.
+      r_inner, r_outer: Decay radii of ``weights="linear"``, default 6 and 8; they need
+          ``weights="linear"`` to be named.
       ridge_eps: Tikhonov on each site's D matrix (passed to the solver).
       align_kabsch: If True, superpose deformed onto reference first.
       align_weights: Optional (N,) positive weights for Kabsch.
-      weights: ``"linear"`` (default here; average of the two structures), ``"intersect"``,
-          ``"union"`` (0/1 weights within ``radius``) or ``"minimal"`` (``neighbors`` nearest
-          in the reference). :func:`run_pairwise_psa_from_structures` defaults to
-          ``"intersect"``, as PSA does.
+      weights: ``"intersect"`` (default, as PSA's weight function), ``"union"`` (0/1 weights
+          within ``radius``), ``"linear"`` (decaying, averaged over the two structures) or
+          ``"minimal"`` (``neighbors`` nearest in the reference).
       radius: Cutoff of ``intersect`` and ``union``, default 6.
       neighbors: Neighbour count of ``minimal``, default 3.
       axis_convention: Passed to the rotation axis, ``"right_handed"`` or ``"psa"``.
@@ -391,8 +393,6 @@ def run_pairwise_psa_from_structures(
       chains: Reference chain names to keep; all if None. The deformed file is restricted to
           the chains these pair with.
       chain_map: ``{reference chain name: deformed chain name}``; never changed.
-      weights: As for :func:`run_pairwise_psa` (passed in ``**kwargs``), but the default here
-          is ``"intersect"`` at 6 Angstrom, the default of PSA's own weight function.
       pairing: ``"sequence"`` (default, see :func:`psax.alignment.matching.match_sites`) or
           ``"position"``, which pairs rows in order and refuses unless chain, number,
           insertion code and atom name agree.
@@ -416,8 +416,6 @@ def run_pairwise_psa_from_structures(
   if chains is not None and set(mapping) - set(chains):
     msg = f"chain_map has keys that are not in chains={chains!r}: {sorted(set(mapping) - set(chains))}"
     raise ValueError(msg)
-  if kwargs.get("weight_matrix") is None and kwargs.get("weights") is None:
-    kwargs["weights"] = "intersect"
   options = {"selection": selection, "residues": residues, "altloc": altloc}
   ref = load_sites(ref_path, chains=chains, model=ref_model, **options)
   def_chains = None if chains is None else [mapping.get(c, c) for c in chains]

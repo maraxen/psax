@@ -99,7 +99,7 @@ Sites are matched by aligning each chain's sequence, so the two files may differ
 
 ### Weights
 
-From files and on the command line the default is PSA's weight function default: `intersect` with a cutoff of 6 Å (`radius`; PSA's own README uses 10). `union`, `linear` (`r_inner` 6, `r_outer` 8) and `minimal` (`neighbors` 3) are chosen by name. `run_pairwise_psa`, which takes coordinate arrays, defaults to `linear`. A setting that the chosen method does not use is an error.
+The default, for files, arrays and the command line alike, is that of PSA's weight function: `intersect` with a cutoff of 6 Å (`radius`; PSA's own README uses 10). `union`, `linear` (`r_inner` 6, `r_outer` 8) and `minimal` (`neighbors` 3) are chosen by name. A setting that the chosen method does not use is an error.
 
 ### What to check in a result
 

@@ -10,6 +10,21 @@ from pathlib import Path
 _PDB_SUFFIXES = (".pdb", ".ent", ".brk")
 
 
+def require_readable(path: str | Path) -> None:
+  """Refuse, by name, a structure file that is absent or compressed.
+
+  Raises:
+    FileNotFoundError: if ``path`` is not a file.
+    ValueError: for a ``.gz`` file.
+  """
+  if not Path(path).is_file():
+    msg = f"no such file: {path}"
+    raise FileNotFoundError(msg)
+  if Path(path).suffix.lower() == ".gz":
+    msg = f"{path} is compressed, and compressed structure files are not read; decompress it first"
+    raise ValueError(msg)
+
+
 @contextmanager
 def single_model_file(path: str | Path, model: int = 0) -> Iterator[tuple[str, int]]:
   """Yield ``(path to parse, model position in that path)`` for ``model`` (counted from 0).
@@ -18,8 +33,11 @@ def single_model_file(path: str | Path, model: int = 0) -> Iterator[tuple[str, i
   models of different sizes can be read. Any other file is yielded unchanged.
 
   Raises:
-    ValueError: if ``model`` is negative or the PDB file has no such model.
+    ValueError: if ``model`` is negative or the PDB file has no such model, or the file is
+      compressed.
+    FileNotFoundError: if there is no such file.
   """
+  require_readable(path)
   path = Path(path)
   if model < 0:
     msg = f"model must be 0 or larger, got {model}"

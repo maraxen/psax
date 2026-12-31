@@ -1,5 +1,6 @@
 """Requests that must be refused, sites that must be marked, matches that must be warned about."""
 
+import gzip
 import warnings
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from psax.run.pipeline import (
 )
 from psax.stablehlo import export_strain_pipeline
 from psax.weights.pairwise import minimal_knn_weights
-from structure_files import backbone_xyz, chain_text, rotation
+from structure_files import atom_line, backbone_xyz, chain_text, rotation
 
 pytestmark = pytest.mark.unit
 
@@ -388,7 +389,84 @@ def test_ordinary_differences_raise_no_warning(tmp_path: Path, other: str) -> No
 # --- defaults --------------------------------------------------------------------------
 
 
-def test_files_default_to_intersect_at_6_and_arrays_stay_linear(tmp_path: Path) -> None:
+def test_arrays_default_to_intersect_at_6() -> None:
+  x = _points()
+  y = x * 1.05
+  default = run_pairwise_psa(x, y)
+  named = run_pairwise_psa(x, y, weights="intersect", radius=6.0)
+  assert_close(default.edges_i, named.edges_i)
+  assert_close(default.edges_j, named.edges_j)
+  assert_close(default.edge_weights, named.edge_weights)
+  assert_close(run_pairwise_psa(x, y, radius=8.0).edges_i, run_pairwise_psa(x, y, weights="intersect", radius=8.0).edges_i)
+
+
+def test_a_radius_of_linear_weights_alone_names_the_way_to_them() -> None:
+  x = _points()
+  with pytest.raises(ValueError, match="--weights linear"):
+    run_pairwise_psa(x, x, r_inner=6.0, r_outer=8.0)
+
+
+# --- files that are not read ------------------------------------------------------------
+
+
+def test_water_is_not_counted_as_a_dropped_residue(tmp_path: Path) -> None:
+  pytest.importorskip("proxide")
+  from psax.io.sites import load_sites
+
+  water = "".join(
+    atom_line(900 + i, "O", "HOH", "A", 500 + i, (30.0 + 3 * i, 0.0, 0.0), record="HETATM") for i in range(3)
+  )
+  path = _write(tmp_path, "w.pdb", _chain(), water)
+  for residues in ("psa", "any_with_ca"):
+    table = load_sites(path, residues=residues)
+    assert table.dropped == ()
+    assert len(table) == 12
+
+
+@pytest.mark.parametrize("name", ["gone.pdb", "gone.cif"])
+def test_cli_names_a_missing_file_without_a_traceback(tmp_path: Path, name: str) -> None:
+  pytest.importorskip("proxide")
+  path = _two_chains(tmp_path)
+  missing = str(tmp_path / name)
+  runner = typer.testing.CliRunner()
+  for args in ([missing, path], [path, missing]):
+    result = runner.invoke(app, ["run", *args])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert name in result.output
+
+
+def test_cli_names_a_missing_template_without_a_traceback(tmp_path: Path) -> None:
+  pytest.importorskip("proxide")
+  pytest.importorskip("Bio")
+  path = _two_chains(tmp_path)
+  runner = typer.testing.CliRunner()
+  gone, out = str(tmp_path / "gone.pdb"), str(tmp_path / "out.pdb")
+  for args in (
+    ["run", path, path, "--bfactors-out", out, "--template-pdb", gone],
+    ["export", gone, out, "--values", "1.0"],
+  ):
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "gone.pdb" in result.output
+    assert not Path(out).exists()
+
+
+@pytest.mark.parametrize("name", ["x.pdb.gz", "x.cif.gz"])
+@pytest.mark.parametrize("reader", ["sites", "structure"])
+def test_compressed_files_are_refused_by_name(tmp_path: Path, name: str, reader: str) -> None:
+  pytest.importorskip("proxide")
+  from psax.io.loading import load_structure
+  from psax.io.sites import load_sites
+
+  path = tmp_path / name
+  path.write_bytes(gzip.compress(_chain().encode()))
+  with pytest.raises(ValueError, match="decompress"):
+    (load_sites if reader == "sites" else load_structure)(str(path))
+
+
+def test_files_default_to_intersect_at_6_and_linear_is_chosen_by_name(tmp_path: Path) -> None:
   pytest.importorskip("proxide")
   pytest.importorskip("Bio")
   ref = _write(tmp_path, "r.pdb", _chain())
@@ -399,8 +477,6 @@ def test_files_default_to_intersect_at_6_and_arrays_stay_linear(tmp_path: Path) 
   assert_close(default.edge_weights, named.edge_weights)
   linear = run_pairwise_psa_from_structures(ref, other, weights="linear")
   assert len(linear.edges_i) > len(default.edges_i)
-  x = _points()
-  assert_close(run_pairwise_psa(x, x).edge_weights, run_pairwise_psa(x, x, weights="linear").edge_weights)
   given = run_pairwise_psa_from_structures(ref, other, weight_matrix=1.0 - np.eye(12))
   assert len(given.edges_i) == 12 * 11
 

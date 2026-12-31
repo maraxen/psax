@@ -16,6 +16,7 @@ def test_run_pairwise_psa_synthetic(numpy_rng: np.random.Generator) -> None:
   out = run_pairwise_psa(
     jnp.asarray(x_ref),
     jnp.asarray(x_def),
+    weights="linear",
     r_inner=2.0,
     r_outer=5.0,
   )

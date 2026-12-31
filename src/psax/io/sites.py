@@ -16,7 +16,7 @@ from typing import Literal, NamedTuple
 
 import numpy as np
 
-from psax.io.models import single_model_file
+from psax.io.models import require_readable, single_model_file
 
 Selection = Literal["CA", "CAB", "backbone", "backbone_mean", "all"]
 ResidueRule = Literal["psa", "any_with_ca"]
@@ -80,7 +80,8 @@ class SiteTable:
   res_letter: np.ndarray
   res_reason: np.ndarray
   dropped: tuple[tuple[str, int, str, str, str], ...]
-  """``(chain, number, insertion code, residue name, reason)`` for every residue left out."""
+  """``(chain, number, insertion code, residue name, reason)`` for every residue left out,
+  water excepted."""
 
   def __len__(self) -> int:
     return len(self.number)
@@ -97,6 +98,7 @@ def read_atoms(path: str | Path, model: int = 0) -> AtomRecords:
     msg = "proxide is required to read structure files; pip install /path/to/proxide"
     raise ImportError(msg) from exc
 
+  require_readable(path)
   if Path(path).suffix.lower() in (".cif", ".mmcif"):
     raw = parse_mmcif_rust(path, altloc="all")
     ids = np.asarray(raw.model_ids)
@@ -286,6 +288,8 @@ def load_sites(
     for residue, in_sequence in zip(group, member):
       label = (chain, residue.number, residue.icode, residue.res_name)
       if not in_sequence:
+        if residue.res_name in _WATER:  # solvent is not a residue that was left out
+          continue
         if residues == "any_with_ca":
           why = "no CA carbon"
         elif residue.res_name not in _STANDARD:

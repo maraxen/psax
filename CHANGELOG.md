@@ -20,7 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Results change: `run_pairwise_psa_from_structures` and `psax run` now weight neighbours by `intersect` with a cutoff of 6 Å**, the default of PSA's weight function, instead of `linear` 6/8. Pass `weights="linear"` (`--weights linear`) for the former weighting. `run_pairwise_psa` on arrays keeps `linear`.
+- **Results change: `run_pairwise_psa`, `run_pairwise_psa_from_structures` and `psax run` now weight neighbours by `intersect` with a cutoff of 6 Å**, the default of PSA's weight function, instead of `linear` 6/8. Pass `weights="linear"` (`--weights linear`) for the former weighting; `r_inner` and `r_outer` now need it.
+- Water molecules are no longer listed in `ref_dropped` / `def_dropped` or counted by `psax run`.
+- A missing structure or template file is reported by name (`FileNotFoundError` in Python, exit 1 on the command line); compressed `.gz` structure files are refused with a message to decompress them.
 - A weight setting that the chosen method does not use (`r_inner` with `intersect`, `radius` with `linear`, any of them with `weight_matrix`) is an error; `r_inner`, `r_outer`, `radius`, `neighbors` and `weights` now default to None, meaning the method's own default.
 - A request without sites, matches or any neighbour raises `ValueError`, in the loaders, the pipeline functions, `edges_from_dense_weight_matrix`, `deformation_gradient_per_site` (no sites or an empty edge list), the `psax.batch` functions (an empty batch), `minimal_knn_weights` (a count below 1), the StableHLO export and the command line. A single site without neighbours is computed and marked.
 - **`jax_vmap_kabsch_pairs(x_ref, x_def, weights)` returns the opposite transform**: the `(R, t)` that moves `x_def` onto `x_ref`, to be applied to `x_def`. Code that applied it to `x_ref` gets different numbers without an error.

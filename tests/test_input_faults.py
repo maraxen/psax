@@ -20,7 +20,7 @@ def _rigid_pair() -> tuple[np.ndarray, np.ndarray]:
 
 def test_superposition_moves_deformed_onto_reference() -> None:
   x_ref, x_def = _rigid_pair()
-  out = run_pairwise_psa(x_ref, x_def, align_kabsch=True, r_inner=20.0, r_outer=30.0)
+  out = run_pairwise_psa(x_ref, x_def, align_kabsch=True, weights="linear", r_inner=20.0, r_outer=30.0)
   assert_close(out.x_def, x_ref, rtol=1e-7, atol=1e-9)
   assert_close(out.deformation_gradient, np.broadcast_to(np.eye(3), (12, 3, 3)), rtol=1e-7, atol=1e-9)
 
