@@ -6,6 +6,24 @@ import numpy as np
 import jax.numpy as jnp
 
 
+def require_weight_matrix(weight_matrix: np.ndarray, n_sites: int | None = None) -> np.ndarray:
+  """``weight_matrix`` as float64, if it is square (``n_sites`` wide) and finite.
+
+  Raises:
+      ValueError: otherwise, since a pair with such a weight would be dropped without a word.
+
+  """
+  w = np.asarray(weight_matrix, dtype=np.float64)
+  n = n_sites if n_sites is not None else (w.shape[0] if w.ndim else 0)
+  if w.shape != (n, n):
+    msg = f"weight_matrix must have shape ({n}, {n}), got {w.shape}"
+    raise ValueError(msg)
+  if not np.isfinite(w).all():
+    msg = "weight_matrix must be finite"
+    raise ValueError(msg)
+  return w
+
+
 def edges_from_dense_weight_matrix(
   weight_matrix: np.ndarray,
   *,
@@ -27,7 +45,7 @@ def edges_from_dense_weight_matrix(
       edges_i, edges_j, w: 1D arrays of length E, JAX arrays.
 
   """
-  w = np.asarray(weight_matrix, dtype=np.float64)
+  w = require_weight_matrix(weight_matrix)
   active = w > min_weight
   if exclude_self:
     np.fill_diagonal(active, False)

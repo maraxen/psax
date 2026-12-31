@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -42,7 +43,9 @@ def single_model_file(path: str | Path, model: int = 0) -> Iterator[tuple[str, i
   if model < 0:
     msg = f"model must be 0 or larger, got {model}"
     raise ValueError(msg)
-  if path.suffix.lower() not in _PDB_SUFFIXES:
+  suffix = path.suffix.lower()
+  # ``.pdb1`` and friends, and a name without a suffix, are read as PDB too.
+  if suffix and suffix not in _PDB_SUFFIXES and not re.fullmatch(r"\.pdb\d+", suffix):
     yield str(path), model
     return
   blocks: list[list[str]] = []
@@ -63,6 +66,6 @@ def single_model_file(path: str | Path, model: int = 0) -> Iterator[tuple[str, i
     msg = f"{path} has {len(blocks)} models; model {model} does not exist"
     raise ValueError(msg)
   with tempfile.TemporaryDirectory() as folder:
-    cut = Path(folder) / f"model{path.suffix}"
+    cut = Path(folder) / "model.pdb"
     cut.write_text("".join(blocks[model]))
     yield str(cut), 0

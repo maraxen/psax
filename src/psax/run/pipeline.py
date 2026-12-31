@@ -23,7 +23,7 @@ from psax.core.strain import (
 )
 from psax.batch.pairwise import deformation_gradient_per_site_vmap_pairs
 from psax.diagnostics import PSAWarning, rank_deficient_sites, rank_deficient_sites_traced
-from psax.graph.edges import edges_from_dense_weight_matrix
+from psax.graph.edges import edges_from_dense_weight_matrix, require_weight_matrix
 from psax.io.sites import AltlocRule, ResidueRule, Selection, SiteTable, load_sites
 from psax.weights.pairwise import (
   intersect_binary_weights,
@@ -172,7 +172,7 @@ def _choose_weights(weight_matrix: np.ndarray | None, weights: str | None, setti
       msg = f"give either weight_matrix or {', '.join(extra)}, not both"
       raise ValueError(msg)
     return None
-  method = weights or "intersect"
+  method = "intersect" if weights is None else weights
   if method not in _METHOD_SETTINGS:
     msg = f"weights must be 'linear', 'intersect', 'union' or 'minimal', got {method!r}"
     raise ValueError(msg)
@@ -215,6 +215,17 @@ def _mark(reference: np.ndarray | None, x_ref: jnp.ndarray, weight_matrix: np.nd
   marked = rank_deficient_sites(reference, i, j, w[i, j])
   _warn_rank_deficient(marked)
   return marked
+
+
+def _require_align_weights(align_weights: jnp.ndarray | np.ndarray | None, shapes: tuple) -> None:
+  """Require alignment weights of one of ``shapes``, finite, not negative and not all zero."""
+  if align_weights is None or isinstance(align_weights, jax.core.Tracer):
+    return
+  w = np.asarray(align_weights, dtype=np.float64)
+  if w.shape not in shapes or not np.all(np.isfinite(w) & (w >= 0)) or not np.all(w.sum(axis=-1) > 0):
+    wanted = " or ".join(str(shape) for shape in shapes)
+    msg = f"align_weights must have shape {wanted}, be finite and not negative, and not be all zero"
+    raise ValueError(msg)
 
 
 def _weights(
@@ -301,7 +312,14 @@ def run_pairwise_psa(
     {"r_inner": r_inner, "r_outer": r_outer, "radius": radius, "neighbors": neighbors},
   )
 
+  if weight_matrix is not None:
+    require_weight_matrix(weight_matrix, x_ref.shape[0])
+  elif any(not isinstance(x, jax.core.Tracer) and not np.isfinite(np.asarray(x)).all() for x in (x_ref, x_def)):
+    msg = "x_ref and x_def must be finite to build weights: a pair with such a site would be dropped"
+    raise ValueError(msg)
+
   if align_kabsch:
+    _require_align_weights(align_weights, ((x_ref.shape[0],),))
     r, t = kabsch_rotation_translation(x_def, x_ref, weights=align_weights)
     x_def = apply_rigid(x_def, r, t)
 
@@ -479,7 +497,9 @@ def run_pairwise_psa_batched_shared_graph(
     msg = f"there are no sites to compute: x_ref has shape {x_ref.shape}"
     raise ValueError(msg)
 
+  require_weight_matrix(weight_matrix, x_ref.shape[1])
   if align_kabsch:
+    _require_align_weights(align_weights, ((x_ref.shape[1],), x_ref.shape[:2]))
     r, t = jax_vmap_kabsch_pairs(x_ref, x_def, align_weights)
     x_def = jax_vmap_apply_rigid(x_def, r, t)
 

@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Results change: `run_pairwise_psa`, `run_pairwise_psa_from_structures` and `psax run` now weight neighbours by `intersect` with a cutoff of 6 Å**, the default of PSA's weight function, instead of `linear` 6/8. Pass `weights="linear"` (`--weights linear`) for the former weighting; `r_inner` and `r_outer` now need it.
+- `psax export` refuses, and writes nothing, when a value has no atom record to go to, is not finite or does not fit the B-factor columns, or when the template has no atoms or is not a text PDB file; it warns when atoms keep their old value. `run` and `emit-stablehlo` check that their outputs can be written before computing.
+- `weight_matrix` must be finite and N by N; coordinates must be finite when weights are built from them; `align_weights` must fit the sites; linear weights need `r_inner < r_outer`.
+- Models are counted in `.pdb1`-style and suffix-less files.
 - Water molecules are no longer listed in `ref_dropped` / `def_dropped` or counted by `psax run`.
 - A missing structure or template file is reported by name (`FileNotFoundError` in Python, exit 1 on the command line); compressed `.gz` structure files are refused with a message to decompress them.
 - A weight setting that the chosen method does not use (`r_inner` with `intersect`, `radius` with `linear`, any of them with `weight_matrix`) is an error; `r_inner`, `r_outer`, `radius`, `neighbors` and `weights` now default to None, meaning the method's own default.

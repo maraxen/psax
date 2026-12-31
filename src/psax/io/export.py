@@ -4,13 +4,38 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from psax.io.models import require_readable
+
+
+def read_template(path: str | Path) -> list[str]:
+  """The lines of a PDB file that values can be written into.
+
+  Raises:
+    FileNotFoundError: if there is no such file.
+    ValueError: if it is compressed, not text, mmCIF, or holds no atom record.
+
+  """
+  require_readable(path)
+  try:
+    lines = Path(path).read_text().splitlines()
+  except UnicodeDecodeError as exc:
+    msg = f"{path} is not a text PDB file"
+    raise ValueError(msg) from exc
+  if any(line.startswith(("data_", "_atom_site.")) for line in lines):
+    msg = f"{path} is an mmCIF file; the template must be a PDB file"
+    raise ValueError(msg)
+  if not any(line.startswith(("ATOM", "HETATM")) for line in lines):
+    msg = f"{path} has no atom records"
+    raise ValueError(msg)
+  return lines
+
 
 def pdb_residue_identities(path: str | Path, atom_name: str = "CA") -> list[tuple[str, int, str]]:
   """``(chain, number, insertion code)`` of each record that the B-factor writer would fill."""
   target = atom_name.strip().upper()
   return [
     (line[21].strip(), int(line[22:26]), line[26].strip())
-    for line in Path(path).read_text().splitlines()
+    for line in read_template(path)
     if line.startswith(("ATOM", "HETATM")) and len(line) >= 66 and line[12:16].strip().upper() == target
   ]
 
@@ -21,25 +46,46 @@ def write_pdb_bfactors_per_residue(
   b_per_residue: list[float] | tuple[float, ...],
   *,
   atom_name: str = " CA ",
-) -> None:
+) -> int:
   """Copy ``template_pdb`` to ``output_pdb``, setting B-factor for ``atom_name`` per residue.
 
   Uses fixed-width PDB columns 61-66 (0-based slice ``[60:66]``) for temperature factor.
   Increments residue counter on ATOM lines matching ``atom_name`` (strip-aware match).
+  Nothing is written unless every value has a record to go to and fits its six columns.
+
+  Returns:
+    The number of matching records that had no value and keep their old B-factor.
+
+  Raises:
+    FileNotFoundError: if there is no template.
+    ValueError: for an unusable template, more values than matching records, or a value too wide.
+
   """
-  template_pdb = Path(template_pdb)
   output_pdb = Path(output_pdb)
-  lines = template_pdb.read_text().splitlines()
+  lines = read_template(template_pdb)
   out: list[str] = []
   res_idx = 0
+  unfilled = 0
   target = atom_name.strip().upper()
   for line in lines:
     if line.startswith(("ATOM", "HETATM")) and len(line) >= 66:
       atom = line[12:16].strip().upper()
-      if atom == target and res_idx < len(b_per_residue):
+      if atom == target and res_idx >= len(b_per_residue):
+        unfilled += 1
+      elif atom == target:
         b = float(b_per_residue[res_idx])
-        bf = f"{b:6.2f}"[:6]
+        bf = f"{b:6.2f}"
+        if len(bf) > 6:
+          msg = f"the value {b:g} does not fit the six columns of a PDB B-factor"
+          raise ValueError(msg)
         line = line[:60] + bf + line[66:]
         res_idx += 1
     out.append(line)
+  if res_idx < len(b_per_residue):
+    msg = (
+      f"there are {len(b_per_residue)} values but only {res_idx} {target} records with a B-factor "
+      f"column in {template_pdb}; nothing was written"
+    )
+    raise ValueError(msg)
   output_pdb.write_text("\n".join(out) + "\n")
+  return unfilled

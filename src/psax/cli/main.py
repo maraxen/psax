@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import warnings
 from pathlib import Path
 from typing import Annotated
@@ -10,8 +11,7 @@ import numpy as np
 import typer
 
 from psax.diagnostics import PSAWarning
-from psax.io.export import pdb_residue_identities, write_pdb_bfactors_per_residue
-from psax.io.models import require_readable
+from psax.io.export import pdb_residue_identities, read_template, write_pdb_bfactors_per_residue
 from psax.run.pipeline import run_pairwise_psa_from_structures
 
 app = typer.Typer(
@@ -51,13 +51,28 @@ def _root(
     raise typer.Exit()
 
 
+def _fail(message: object) -> typer.Exit:
+  """Print one line and return the exit to raise."""
+  typer.echo(str(message), err=True)
+  return typer.Exit(code=1)
+
+
 def _require_template(path: Path) -> None:
-  """Exit with a message if the template PDB cannot be read."""
+  """Exit with a message if values cannot be written into the template PDB."""
   try:
-    require_readable(path)
+    read_template(path)
   except (ValueError, OSError) as exc:
-    typer.echo(str(exc), err=True)
-    raise typer.Exit(code=1) from exc
+    raise _fail(exc) from exc
+
+
+def _require_writable(path: Path) -> None:
+  """Exit with a message if ``path`` cannot become a file."""
+  if path.is_dir():
+    raise _fail(f"cannot write {path}: it is a folder")
+  if not path.parent.is_dir():
+    raise _fail(f"cannot write {path}: the folder {path.parent} does not exist")
+  if not os.access(path if path.exists() else path.parent, os.W_OK):
+    raise _fail(f"cannot write {path}: permission denied")
 
 
 @app.command("version")
@@ -115,6 +130,9 @@ def cmd_run(
     raise typer.Exit(code=1)
   if bfactors_out is not None:
     _require_template(template_pdb)
+  for output in (out, bfactors_out):
+    if output is not None:
+      _require_writable(output)
 
   if x64:
     import jax
@@ -169,7 +187,11 @@ def cmd_run(
   if bfactors_out is not None and template_pdb is not None:
     labels = result.ref_labels
     sites = list(zip(labels.chain.tolist(), labels.number.tolist(), labels.icode.tolist()))
-    if selection not in ("CA", "backbone_mean") or pdb_residue_identities(template_pdb, "CA") != sites:
+    try:
+      records = pdb_residue_identities(template_pdb, "CA")
+    except ValueError as exc:
+      raise _fail(f"{template_pdb}: cannot read a residue number ({exc})") from exc
+    if selection not in ("CA", "backbone_mean") or records != sites:
       typer.echo(
         "--bfactors-out writes one value per CA record of the template in order, so the template's "
         "CA records must be exactly the matched reference sites (selection CA or backbone_mean). "
@@ -179,13 +201,19 @@ def cmd_run(
       raise typer.Exit(code=1)
 
   if out is not None:
-    np.savez_compressed(out, **result.as_numpy_dict())
+    try:
+      np.savez_compressed(out, **result.as_numpy_dict())
+    except OSError as exc:
+      raise _fail(exc) from exc
     typer.echo(f"Wrote {out}")
 
   if bfactors_out is not None and template_pdb is not None:
     # Scalar summary: Frobenius norm of Green–Lagrange strain per site
     scalars = np.linalg.norm(np.asarray(result.green_lagrange_strain), axis=(1, 2)).tolist()
-    write_pdb_bfactors_per_residue(template_pdb, bfactors_out, scalars, atom_name="CA")
+    try:
+      write_pdb_bfactors_per_residue(template_pdb, bfactors_out, scalars, atom_name="CA")
+    except (ValueError, OSError) as exc:
+      raise _fail(exc) from exc
     typer.echo(f"Wrote {bfactors_out}")
 
 
@@ -209,6 +237,8 @@ def cmd_emit_stablehlo(
     typer.echo("--n and --edges must each be at least one", err=True)
     raise typer.Exit(code=1)
 
+  _require_writable(out)
+
   from psax.stablehlo import export_strain_pipeline, save_exported
 
   exp = export_strain_pipeline(
@@ -218,7 +248,10 @@ def cmd_emit_stablehlo(
     ridge_eps=ridge_eps,
     dtype=dtype,
   )
-  save_exported(exp, out)
+  try:
+    save_exported(exp, out)
+  except OSError as exc:
+    raise _fail(exc) from exc
   typer.echo(f"Wrote serialized export to {out}")
 
 
@@ -247,16 +280,31 @@ def cmd_export(
     typer.echo("Use only one of --values or --values-file", err=True)
     raise typer.Exit(code=1)
   _require_template(template_pdb)
-  if values_file is not None and not values_file.is_file():
-    typer.echo(f"no such file: {values_file}", err=True)
-    raise typer.Exit(code=1)
+  _require_writable(output_pdb)
 
   if values is not None:
-    b_list = [float(x.strip()) for x in values.split(",") if x.strip()]
+    items = values.split(",")
   else:
     assert values_file is not None
-    lines = values_file.read_text().splitlines()
-    b_list = [float(line) for line in lines if line.strip()]
+    try:
+      items = values_file.read_text().splitlines()
+    except UnicodeDecodeError as exc:
+      raise _fail(f"{values_file} is not a text file") from exc
+    except OSError as exc:
+      raise _fail(exc) from exc
+  try:
+    b_list = [float(item) for item in items if item.strip()]
+  except ValueError as exc:
+    raise _fail(f"every value must be a number: {exc}") from exc
+  if not b_list:
+    raise _fail("there are no values to write")
+  if not np.isfinite(b_list).all():
+    raise _fail("every value must be finite")
 
-  write_pdb_bfactors_per_residue(template_pdb, output_pdb, b_list, atom_name=atom_name)
+  try:
+    unfilled = write_pdb_bfactors_per_residue(template_pdb, output_pdb, b_list, atom_name=atom_name)
+  except (ValueError, OSError) as exc:
+    raise _fail(exc) from exc
+  if unfilled > 0:
+    typer.echo(f"Warning: {unfilled} {atom_name} records had no value and keep their old B-factor", err=True)
   typer.echo(f"Wrote {output_pdb}")

@@ -2,8 +2,26 @@
 
 from __future__ import annotations
 
+import jax
 import jax.numpy as jnp
 import numpy as np
+
+
+def require_ordered_radii(r_inner: float, r_outer: float) -> None:
+  """Require finite ``r_inner`` below ``r_outer``; traced values are not looked at.
+
+  The weight is ``1 - (d - r_inner) / (r_outer - r_inner)``, clipped to [0, 1]. Swapped radii
+  give a weight that grows with distance; equal radii give 0 / 0 at ``d == r_outer``.
+
+  Raises:
+      ValueError: otherwise.
+
+  """
+  if isinstance(r_inner, jax.core.Tracer) or isinstance(r_outer, jax.core.Tracer):
+    return
+  if not (np.isfinite(r_inner) and r_inner < r_outer):
+    msg = f"linear weights need r_inner < r_outer, got r_inner={r_inner} and r_outer={r_outer}"
+    raise ValueError(msg)
 
 
 def linear_decay_weights(
@@ -12,6 +30,7 @@ def linear_decay_weights(
   r_outer: float,
 ) -> jnp.ndarray:
   """Linear decay between ``r_inner`` and ``r_outer`` (same as ``old_psa.weights.linear_weights``)."""
+  require_ordered_radii(r_inner, r_outer)
   diffs = coordinates[:, None, :] - coordinates[None, :, :]
   distances = jnp.linalg.norm(diffs, axis=-1)
   weights = (distances - r_inner) / (r_outer - r_inner)
