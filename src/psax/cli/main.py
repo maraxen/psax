@@ -11,6 +11,7 @@ import typer
 
 from psax.diagnostics import PSAWarning
 from psax.io.export import pdb_residue_identities, write_pdb_bfactors_per_residue
+from psax.io.models import require_readable
 from psax.run.pipeline import run_pairwise_psa_from_structures
 
 app = typer.Typer(
@@ -48,6 +49,15 @@ def _root(
   if ctx.invoked_subcommand is None:
     typer.echo(ctx.get_help())
     raise typer.Exit()
+
+
+def _require_template(path: Path) -> None:
+  """Exit with a message if the template PDB cannot be read."""
+  try:
+    require_readable(path)
+  except (ValueError, OSError) as exc:
+    typer.echo(str(exc), err=True)
+    raise typer.Exit(code=1) from exc
 
 
 @app.command("version")
@@ -103,9 +113,8 @@ def cmd_run(
   if bfactors_out is not None and template_pdb is None:
     typer.echo("--bfactors-out requires --template-pdb", err=True)
     raise typer.Exit(code=1)
-  if bfactors_out is not None and not template_pdb.is_file():
-    typer.echo(f"no such file: {template_pdb}", err=True)
-    raise typer.Exit(code=1)
+  if bfactors_out is not None:
+    _require_template(template_pdb)
 
   if x64:
     import jax
@@ -237,10 +246,10 @@ def cmd_export(
   if values is not None and values_file is not None:
     typer.echo("Use only one of --values or --values-file", err=True)
     raise typer.Exit(code=1)
-  for given in (template_pdb, values_file):
-    if given is not None and not given.is_file():
-      typer.echo(f"no such file: {given}", err=True)
-      raise typer.Exit(code=1)
+  _require_template(template_pdb)
+  if values_file is not None and not values_file.is_file():
+    typer.echo(f"no such file: {values_file}", err=True)
+    raise typer.Exit(code=1)
 
   if values is not None:
     b_list = [float(x.strip()) for x in values.split(",") if x.strip()]

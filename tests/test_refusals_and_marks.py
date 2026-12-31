@@ -453,6 +453,26 @@ def test_cli_names_a_missing_template_without_a_traceback(tmp_path: Path) -> Non
     assert not Path(out).exists()
 
 
+def test_cli_refuses_a_compressed_template(tmp_path: Path) -> None:
+  """A .gz template is refused by both commands and nothing is written."""
+  pytest.importorskip("proxide")
+  pytest.importorskip("Bio")
+  path = _two_chains(tmp_path)
+  packed = tmp_path / "t.pdb.gz"
+  packed.write_bytes(gzip.compress(_chain().encode()))
+  out = tmp_path / "out.pdb"
+  runner = typer.testing.CliRunner()
+  for args in (
+    ["run", path, path, "--bfactors-out", str(out), "--template-pdb", str(packed)],
+    ["export", str(packed), str(out), "--values", "1.0"],
+  ):
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "decompress" in result.output
+    assert not out.exists()
+
+
 @pytest.mark.parametrize("name", ["x.pdb.gz", "x.cif.gz"])
 @pytest.mark.parametrize("reader", ["sites", "structure"])
 def test_compressed_files_are_refused_by_name(tmp_path: Path, name: str, reader: str) -> None:
