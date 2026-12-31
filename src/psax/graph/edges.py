@@ -6,6 +6,27 @@ import numpy as np
 import jax.numpy as jnp
 
 
+def require_weight_matrix(weight_matrix: np.ndarray, n_sites: int | None = None) -> np.ndarray:
+  """``weight_matrix`` as float64, if it is square (``n_sites`` wide), finite and not negative.
+
+  Raises:
+      ValueError: otherwise, since a pair with such a weight would be dropped without a word.
+
+  """
+  w = np.asarray(weight_matrix, dtype=np.float64)
+  n = n_sites if n_sites is not None else (w.shape[0] if w.ndim else 0)
+  if w.shape != (n, n):
+    msg = f"weight_matrix must have shape ({n}, {n}), got {w.shape}"
+    raise ValueError(msg)
+  if not np.isfinite(w).all():
+    msg = "weight_matrix must be finite"
+    raise ValueError(msg)
+  if (w < 0).any():
+    msg = "weight_matrix must not be negative; give 0 to a pair that is not a neighbour"
+    raise ValueError(msg)
+  return w
+
+
 def edges_from_dense_weight_matrix(
   weight_matrix: np.ndarray,
   *,
@@ -16,7 +37,7 @@ def edges_from_dense_weight_matrix(
 
   For each pair (i, j) with i != j and W_ij > min_weight, emit one edge contributing
   to site ``i``'s neighborhood sum (matches PSA ``intermediate_matrixes`` iteration
-  over weight dict keys).
+  over weight dict keys). Edges are in row-major order.
 
   Args:
       weight_matrix: (N, N) numpy array.
@@ -27,25 +48,19 @@ def edges_from_dense_weight_matrix(
       edges_i, edges_j, w: 1D arrays of length E, JAX arrays.
 
   """
-  w = np.asarray(weight_matrix, dtype=np.float64)
-  n = w.shape[0]
-  ei, ej, ww = [], [], []
-  for i in range(n):
-    for j in range(n):
-      if exclude_self and i == j:
-        continue
-      if w[i, j] > min_weight:
-        ei.append(i)
-        ej.append(j)
-        ww.append(w[i, j])
-  if not ei:
-    return (
-      jnp.zeros((0,), dtype=jnp.int32),
-      jnp.zeros((0,), dtype=jnp.int32),
-      jnp.zeros((0,), dtype=jnp.float64),
+  w = require_weight_matrix(weight_matrix)
+  active = w > min_weight
+  if exclude_self:
+    np.fill_diagonal(active, False)
+  ei, ej = np.nonzero(active)
+  if ei.size == 0:
+    msg = (
+      "no pair of sites has a weight above the threshold, so every site would have no neighbour; "
+      "check the cutoff, the neighbour count or the weight matrix"
     )
+    raise ValueError(msg)
   return (
     jnp.array(ei, dtype=jnp.int32),
     jnp.array(ej, dtype=jnp.int32),
-    jnp.array(ww, dtype=jnp.float64),
+    jnp.array(w[ei, ej], dtype=jnp.float64),
   )

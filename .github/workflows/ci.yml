@@ -16,8 +16,28 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install -e ".[dev]"
+      # proxide is not installed here, so the tests that read structure files are skipped
+      # (all of test_sites and test_matching, and parts of the other loader, pipeline and
+      # CLI tests); -rs lists each skip. The structure-io job runs them.
       - name: Tests + coverage (parity_upstream skipped if psa absent)
-        run: pytest --cov=psax --cov-report=xml --cov-report=term-missing -q
+        run: pytest --cov=psax --cov-report=xml --cov-report=term-missing -q -rs
+
+  structure-io:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # A separate job: proxide constrains jax, and the job above keeps testing the newest.
+      - name: Install with proxide (built from source with Rust)
+        run: |
+          pip install -e ".[dev]"
+          pip install "proxide @ git+https://github.com/maraxen/proxide.git@0ecd85f247713bcd6927371bb8334ca6a9c720c0"
+      - name: Fail rather than skip if a reader is missing
+        run: python -c "import proxide.io.parsing.backend, Bio"
+      - name: Tests
+        run: pytest -q -rs
 
   docs:
     runs-on: ubuntu-latest

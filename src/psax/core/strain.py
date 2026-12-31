@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import jax
 import jax.numpy as jnp
 from jax import jit
@@ -106,16 +108,54 @@ def principal_strain_eigensystem(green_lagrange_strain_tensor: jnp.ndarray) -> t
   return evals, fixed
 
 
-@jit
+@partial(jit, static_argnames=("axis_convention",))
 def rotation_axis_angle_from_deformation_gradient(
   deformation_gradient: jnp.ndarray,
+  *,
+  axis_convention: str = "right_handed",
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-  """Polar decomposition F = R P; return rotation matrix R and angle (radians).
+  """Rotation axis and angle of the orthogonal polar factor Q of F = Q P.
 
-  Handles improper rotations (det(R) < 0) by following PSA ``rotations`` convention:
-  axis from skew-symmetric part of R, angle from trace with branch for det < 0.
+  Args:
+    deformation_gradient: F, shape (..., 3, 3).
+    axis_convention: ``"right_handed"`` (default) or ``"psa"``. ``"psa"`` uses the
+      component order and sign of ``rotations`` in Sartori-Lab/PSA, which was also
+      the only behaviour of psax up to 0.1.1.
+
+  Returns:
+    ``(axis, angle)`` with shapes (..., 3) and (...). The angle is in radians, in
+    [0, pi]. The rotation matrix itself is not returned.
+
+  With the default convention, n = ``axis`` and t = ``angle`` mean:
+
+  * det(Q) > 0: Q is the right-handed rotation by t about n, so Q n = n.
+  * det(Q) < 0: Q is the right-handed rotation by t about n combined with the
+    reflection through the plane normal to n (the two commute), so Q n = -n.
+    Here cos(t) = (tr(Q) + 1) / 2.
+
+  In both cases the antisymmetric part of Q gives
+  (Q21 - Q12, Q02 - Q20, Q10 - Q01) = 2 sin(t) n.
+
+  With ``"psa"`` the vector is (Q21 - Q12, Q20 - Q02, Q01 - Q10), negated when
+  det(Q) < 0, then normalized. The angle does not depend on the convention.
+
+  Where sin(t) = 0 the antisymmetric part does not determine the axis: no rotation,
+  a half turn, a pure reflection (t = 0 with det(Q) < 0) and inversion (t = pi with
+  det(Q) < 0). The vector is normalized only if its norm exceeds 1e-10, and is
+  otherwise returned as is (close to zero; PSA itself divides without this cutoff).
+  Rounding in the polar decomposition can exceed the cutoff, in float32 in
+  particular, and then the result is a unit vector whose direction carries no
+  information. Near t = 0 and t = pi the axis error grows roughly as
+  machine epsilon / sin(t), and the angle loses precision because it is computed
+  with ``arccos``. Check the angle before using the axis.
+
+  Raises:
+    ValueError: if ``axis_convention`` is not one of the two names above.
   """
-  # polar: F = U @ P (right polar), U is orthogonal in scipy/jax convention
+  if axis_convention not in ("right_handed", "psa"):
+    msg = f"axis_convention must be 'right_handed' or 'psa', got {axis_convention!r}"
+    raise ValueError(msg)
+  # Right polar decomposition F = u @ p with u orthogonal.
   u, _p = polar_decomp(deformation_gradient, side="right")
   detu = jnp.linalg.det(u)
   # Rotation angle from trace
@@ -123,16 +163,26 @@ def rotation_axis_angle_from_deformation_gradient(
   cos_t = jnp.clip((tr - 1.0) / 2.0, -1.0, 1.0)
   cos_t_improper = jnp.clip((tr + 1.0) / 2.0, -1.0, 1.0)
   angle = jnp.where(detu > 0, jnp.arccos(cos_t), jnp.arccos(cos_t_improper))
-  # Axis: unnormalized skew vector (PSA style)
-  skew = jnp.stack(
-    [
-      u[..., 2, 1] - u[..., 1, 2],
-      u[..., 2, 0] - u[..., 0, 2],
-      u[..., 0, 1] - u[..., 1, 0],
-    ],
-    axis=-1,
-  )
+  # Axis from the antisymmetric part of u.
+  if axis_convention == "psa":
+    skew = jnp.stack(
+      [
+        u[..., 2, 1] - u[..., 1, 2],
+        u[..., 2, 0] - u[..., 0, 2],
+        u[..., 0, 1] - u[..., 1, 0],
+      ],
+      axis=-1,
+    )
+    skew = jnp.where(detu[..., None] > 0, skew, -skew)
+  else:
+    skew = jnp.stack(
+      [
+        u[..., 2, 1] - u[..., 1, 2],
+        u[..., 0, 2] - u[..., 2, 0],
+        u[..., 1, 0] - u[..., 0, 1],
+      ],
+      axis=-1,
+    )
   axis_norm = jnp.linalg.norm(skew, axis=-1, keepdims=True)
   axis = jnp.where(axis_norm > 1e-10, skew / jnp.maximum(axis_norm, 1e-10), skew)
-  axis = jnp.where(detu[..., None] > 0, axis, -axis)
   return axis, angle

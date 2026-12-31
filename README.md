@@ -26,11 +26,13 @@ If installation “fails on many platforms” or pip spends a long time backtrac
 
 ### Structure I/O (`proxide`)
 
-**proxide** is **not** on PyPI. To run `psax run` or `run_pairwise_psa_from_structures`, install proxide from a local checkout in the same environment:
+**proxide** ([github.com/maraxen/proxide](https://github.com/maraxen/proxide)) is **not** on PyPI. To run `psax run` or `run_pairwise_psa_from_structures`, install it from source in the same environment. It is written in Rust, so this needs a Rust toolchain and takes a while to build:
 
 ```bash
-pip install /path/to/proxide
+pip install "proxide @ git+https://github.com/maraxen/proxide.git@0ecd85f247713bcd6927371bb8334ca6a9c720c0"
 ```
+
+or, from a local checkout, `pip install /path/to/proxide`.
 
 If this repo lives in a **uv workspace** next to a local `proxide` member, add a workspace source mapping (see [uv workspace sources](https://docs.astral.sh/uv/concepts/projects/workspaces/)):
 
@@ -75,19 +77,34 @@ from psax.run.pipeline import run_pairwise_psa
 
 x_ref = jnp.array(...)  # (N, 3)
 x_def = jnp.array(...)  # (N, 3)
-out = run_pairwise_psa(x_ref, x_def, r_inner=6.0, r_outer=8.0)
+out = run_pairwise_psa(x_ref, x_def, weights="linear", r_inner=6.0, r_outer=8.0)
 F = out.deformation_gradient       # (N, 3, 3)
 E = out.green_lagrange_strain      # (N, 3, 3)
 lam = out.principal_strain_eigenvalues  # (N, 3)
 ```
 
-With structures on disk (requires **proxide**):
+With structures on disk (requires **proxide**, and Biopython for matching: `pip install 'psax[match]'`):
 
 ```python
 from psax.run.pipeline import run_pairwise_psa_from_structures
 
-out = run_pairwise_psa_from_structures("ref.pdb", "def.pdb", align_kabsch=False)
+out = run_pairwise_psa_from_structures("ref.pdb", "def.pdb", chains=["A"], chain_map={"A": "B"})
+out.squared_stretches  # (N, 3)
+out.rotation_angle     # (N,), radians
+out.energy_density     # (N,)
+out.ref_labels.number  # which residue each row is; also out.def_labels
 ```
+
+Sites are matched by aligning each chain's sequence, so the two files may differ in length and numbering. Which residues and atoms count follows [Sartori-Lab/PSA](https://github.com/Sartori-Lab/PSA) by default: standard amino acids bonded into a peptide, with a CA that has no alternate location. `residues`, `altloc`, `selection` and `pairing` change that (see `run_pairwise_psa_from_structures`).
+
+### Weights
+
+The default, for files, arrays and the command line alike, is that of PSA's weight function: `intersect` with a cutoff of 6 Å (`radius`; PSA's own README uses 10). `union`, `linear` (`r_inner` 6, `r_outer` 8) and `minimal` (`neighbors` 3) are chosen by name. A setting that the chosen method does not use is an error.
+
+### What to check in a result
+
+- `rank_deficient` marks sites whose reference neighbours do not span three directions (fewer than three, or collinear or coplanar). F and everything derived from it is returned there, but it is arbitrary, as it is in PSA. A warning gives the count.
+- A second warning names matched residues that stand apart from the rest of the sequence alignment (for instance the last residue of a truncated chain paired far away), or says that the two numberings have no common offset over most matched residues. The matching is kept.
 
 ## CLI
 
@@ -96,9 +113,14 @@ psax --version   # or -V
 psax version
 psax run --help
 psax emit-stablehlo --help
-psax run ref.pdb def.pdb -o out.npz --bfactors-out colored.pdb --template-pdb ref.pdb
+psax run ref.pdb def.pdb -o out.npz --chain-map A=B
+psax run ref.pdb def.pdb -o out.npz --x64
 psax export template.pdb out.pdb --values "1.0,2.0,3.0"
 ```
+
+Without `--x64` (or `jax_enable_x64`) JAX computes in float32. On adenylate kinase, trypsin, calmodulin and an NMR ensemble, compared with PSA run on the same files (whose coordinates are float32), default precision gave F different by up to 1.4e-4, and by up to 7e-2 with `minimal` weights. These are over sites whose neighbour matrix has a reciprocal condition number above 1e-6; at `rank_deficient` sites the difference can be of any size. With `--x64`, and PSA given float64 coordinates, F agreed to 8e-15.
+
+`psax run --bfactors-out colored.pdb --template-pdb sites.pdb` writes one value per CA record, so the template's CA records must be exactly the matched reference sites.
 
 The CLI dispatches to `psax.run.pipeline`, `psax.stablehlo`, and `psax.io.export`.
 
@@ -134,7 +156,7 @@ Markers: `unit`, `parity_numpy`, `parity_upstream`, `structure_io`, `slow` (see 
 
 - Build a **directed edge list** from a dense weight matrix **outside** `jit` (`psax.graph.edges_from_dense_weight_matrix`).
 - **`deformation_gradient_per_site`**: \(\mathbf{F}_i\) from weighted bond vectors using `jax.ops.segment_sum`, with **`method=`** ``solve`` / ``lstsq`` / ``svd`` and optional **`return_diagnostics`** (condition numbers).
-- **Strain / kinematics** (`psax.core`): Green–Lagrange and small-strain Lagrange, **Euler** strains, **Cauchy–Green invariants**, **principal stretches**, **rotation axis/angle** (polar decomposition).
+- **Strain / kinematics** (`psax.core`): Green–Lagrange and small-strain Lagrange, **Euler** strains, **Cauchy–Green invariants**, **principal stretches**, **rotation axis/angle** (polar decomposition; right-handed axis by default, `axis_convention="psa"` for the PSA component order, which psax returned up to 0.1.1).
 - **Energy** (`psax.core.energy`): Saint Venant–Kirchhoff density and unit helpers.
 - **Alignment** (`psax.alignment`): vendored **soft Smith–Waterman / Needleman–Wunsch** (`sequence`), **Kabsch** rigid superposition (`structure`).
 - **Spatial** (`psax.spatial`): cylindrical/spherical coordinates, tensor rotation into cylindrical frame, rough **effective volumes**.

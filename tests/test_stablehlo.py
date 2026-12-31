@@ -15,6 +15,7 @@ from psax.stablehlo import (
   load_exported,
   save_exported,
 )
+from checks import assert_close
 
 pytestmark = pytest.mark.unit
 
@@ -57,17 +58,17 @@ def test_export_strain_pipeline_roundtrip(method: str, tiny_graph, tmp_path) -> 
   e_gl = green_lagrange_strain(f)
   lam = principal_strain_eigenvalues(e_gl)
 
-  assert np.allclose(np.asarray(f_e), np.asarray(f), rtol=1e-9, atol=1e-10)
-  assert np.allclose(np.asarray(e_e), np.asarray(e_gl), rtol=1e-9, atol=1e-10)
-  assert np.allclose(np.asarray(lam_e), np.asarray(lam), rtol=1e-9, atol=1e-10)
+  assert_close(np.asarray(f_e), np.asarray(f), rtol=1e-9, atol=1e-10)
+  assert_close(np.asarray(e_e), np.asarray(e_gl), rtol=1e-9, atol=1e-10)
+  assert_close(np.asarray(lam_e), np.asarray(lam), rtol=1e-9, atol=1e-10)
 
   out = tmp_path / "exp.bin"
   save_exported(exp, out)
   exp2 = load_exported(out)
   f2, e2, lam2 = exp2.call(x_ref, x_def, ei, ej, ew)
-  assert np.allclose(np.asarray(f2), np.asarray(f), rtol=1e-9, atol=1e-10)
-  assert np.allclose(np.asarray(e2), np.asarray(e_gl), rtol=1e-9, atol=1e-10)
-  assert np.allclose(np.asarray(lam2), np.asarray(lam), rtol=1e-9, atol=1e-10)
+  assert_close(np.asarray(f2), np.asarray(f), rtol=1e-9, atol=1e-10)
+  assert_close(np.asarray(e2), np.asarray(e_gl), rtol=1e-9, atol=1e-10)
+  assert_close(np.asarray(lam2), np.asarray(lam), rtol=1e-9, atol=1e-10)
 
 
 def test_export_deformation_gradient_matches_tiny(tiny_graph) -> None:
@@ -76,7 +77,7 @@ def test_export_deformation_gradient_matches_tiny(tiny_graph) -> None:
   exp = export_deformation_gradient(n_sites, e_count, ridge_eps=1e-12, dtype=jnp.float64)
   f_e = exp.call(x_ref, x_def, ei, ej, ew)
   f = deformation_gradient_per_site(x_ref, x_def, ei, ej, ew, ridge_eps=1e-12)
-  assert np.allclose(np.asarray(f_e), np.asarray(f), rtol=1e-9, atol=1e-10)
+  assert_close(np.asarray(f_e), np.asarray(f), rtol=1e-9, atol=1e-10)
 
 
 def test_export_f32_reasonable(tiny_graph) -> None:
@@ -90,4 +91,4 @@ def test_export_f32_reasonable(tiny_graph) -> None:
   f = deformation_gradient_per_site(
     x_ref, x_def, ei, ej, ew, ridge_eps=1e-6, method="solve"
   )
-  assert np.allclose(np.asarray(f_e), np.asarray(f), rtol=1e-5, atol=1e-5)
+  assert_close(np.asarray(f_e), np.asarray(f), rtol=1e-5, atol=1e-5)

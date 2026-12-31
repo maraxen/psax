@@ -12,12 +12,13 @@ from psax.core.strain import (
   principal_stretches,
   right_cauchy_green,
 )
+from checks import assert_all, assert_close
 
 
 def test_lagrange_linear_symmetric() -> None:
   f = jnp.eye(3) + 0.01 * jnp.array([[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
   lin = lagrange_strain_linear(f)
-  assert jnp.allclose(lin, lin.swapaxes(-1, -2))
+  assert_close(lin, lin.swapaxes(-1, -2), rtol=1e-5, atol=1e-8)
 
 
 def test_green_equals_nonlinear_lagrange() -> None:
@@ -40,11 +41,11 @@ def test_principal_stretches_uniform_scale() -> None:
   s = 1.05
   f = jnp.eye(3) * s
   lam = principal_stretches(f)
-  assert jnp.allclose(lam, jnp.array([s**2, s**2, s**2]) ** 0.5)
+  assert_close(lam, jnp.array([s**2, s**2, s**2]) ** 0.5, rtol=1e-5, atol=1e-8)
 
 
 def test_euler_finite() -> None:
   f = jnp.eye(3) * 1.02
   elin, enl = euler_strain(f)
-  assert jnp.all(jnp.isfinite(elin))
-  assert jnp.all(jnp.isfinite(enl))
+  assert_all(jnp.isfinite(elin))
+  assert_all(jnp.isfinite(enl))

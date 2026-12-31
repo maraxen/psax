@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from checks import assert_close
 from psax.core.deformation import deformation_gradient_per_site
 from psax.core.strain import green_lagrange_strain
 from psax.graph.edges import edges_from_dense_weight_matrix
@@ -38,7 +39,7 @@ def test_deformation_gradient_matches_upstream_dense(
     ew,
     ridge_eps=0.0,
   )
-  assert np.allclose(f_psa, np.asarray(f_jax), rtol=1e-12, atol=1e-12)
+  assert_close(f_psa, np.asarray(f_jax), rtol=1e-12, atol=1e-12)
 
 
 def test_green_lagrange_from_upstream_f_matches_psax(numpy_rng: np.random.Generator) -> None:
@@ -54,4 +55,4 @@ def test_green_lagrange_from_upstream_f_matches_psax(numpy_rng: np.random.Genera
   for i in range(n):
     c = f_psa[i].T @ f_psa[i]
     e_np = 0.5 * (c - np.eye(3))
-    assert np.allclose(np.asarray(e_psax[i]), e_np, rtol=1e-11, atol=1e-12)
+    assert_close(np.asarray(e_psax[i]), e_np, rtol=1e-11, atol=1e-12)

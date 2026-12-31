@@ -12,6 +12,7 @@ from old_psa.psa import (
 from old_psa.spatial import cartesian_to_cylindrical
 from old_psa.structures import Protein
 from old_psa.weights import linear_weights
+from checks import assert_close
 
 
 @pytest.fixture
@@ -59,7 +60,7 @@ def test_run_psa(synthetic_protein) -> None:
   assert "deformation_gradient" in results
   assert "green_lagrange_strain" in results
   assert "principal_strains" in results
-  assert jnp.allclose(results["deformation_gradient"], jnp.eye(3) * 1.1, atol=1e-5)
+  assert_close(results["deformation_gradient"], jnp.eye(3) * 1.1, rtol=1e-5, atol=1e-5)
 
 
 def test_linear_weights() -> None:
@@ -74,7 +75,7 @@ def test_linear_weights() -> None:
       [0.0, 0.0, 1.0],
     ],
   )
-  assert jnp.allclose(weights, expected_weights)
+  assert_close(weights, expected_weights, rtol=1e-5, atol=1e-8)
 
 
 def test_cartesian_to_cylindrical() -> None:
@@ -83,4 +84,4 @@ def test_cartesian_to_cylindrical() -> None:
   expected_coords = jnp.array(
     [[1.0, 0.0, 0.0], [1.0, jnp.pi / 2, 0.0], [jnp.sqrt(2.0), jnp.pi / 4, 1.0]],
   )
-  assert jnp.allclose(cylindrical_coords, expected_coords)
+  assert_close(cylindrical_coords, expected_coords, rtol=1e-5, atol=1e-8)

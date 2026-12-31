@@ -10,6 +10,7 @@ from psax.batch.pairwise import (
 )
 from psax.core.deformation import deformation_gradient_per_site
 from psax.graph.edges import edges_from_dense_weight_matrix
+from checks import assert_close
 
 pytestmark = pytest.mark.unit
 
@@ -48,7 +49,7 @@ def test_vmap_pairs_matches_loop(numpy_rng: np.random.Generator) -> None:
     ],
     axis=0,
   )
-  assert np.allclose(np.asarray(f_vm), f_loop, rtol=1e-10, atol=1e-10)
+  assert_close(np.asarray(f_vm), f_loop, rtol=1e-10, atol=1e-10)
 
 
 def test_grid_matches_nested_loops(numpy_rng: np.random.Generator) -> None:
@@ -81,7 +82,7 @@ def test_grid_matches_nested_loops(numpy_rng: np.random.Generator) -> None:
           ridge_eps=0.0,
         ),
       )
-  assert np.allclose(np.asarray(f_grid), expected, rtol=1e-10, atol=1e-10)
+  assert_close(np.asarray(f_grid), expected, rtol=1e-10, atol=1e-10)
 
 
 def test_run_pairwise_psa_batched_shared_graph(numpy_rng: np.random.Generator) -> None:
