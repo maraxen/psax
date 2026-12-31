@@ -7,7 +7,7 @@ import jax.numpy as jnp
 
 
 def require_weight_matrix(weight_matrix: np.ndarray, n_sites: int | None = None) -> np.ndarray:
-  """``weight_matrix`` as float64, if it is square (``n_sites`` wide) and finite.
+  """``weight_matrix`` as float64, if it is square (``n_sites`` wide), finite and not negative.
 
   Raises:
       ValueError: otherwise, since a pair with such a weight would be dropped without a word.
@@ -20,6 +20,9 @@ def require_weight_matrix(weight_matrix: np.ndarray, n_sites: int | None = None)
     raise ValueError(msg)
   if not np.isfinite(w).all():
     msg = "weight_matrix must be finite"
+    raise ValueError(msg)
+  if (w < 0).any():
+    msg = "weight_matrix must not be negative; give 0 to a pair that is not a neighbour"
     raise ValueError(msg)
   return w
 

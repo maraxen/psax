@@ -10,6 +10,7 @@ import typer.testing
 from checks import assert_close
 from psax.cli.main import app
 from psax.graph.edges import edges_from_dense_weight_matrix
+from psax.io.export import write_pdb_bfactors_per_residue
 from psax.run.pipeline import run_pairwise_psa, run_pairwise_psa_batched_shared_graph
 from psax.weights.pairwise import linear_decay_weights
 from structure_files import backbone_xyz, chain_text, mmcif_models, write_models
@@ -220,3 +221,91 @@ def test_models_are_counted_in_files_with_other_names(tmp_path: Path, name: str)
   assert_close(load_sites(path, model=1).coords, load_sites(path, model=0).coords + 5.0, atol=2e-3)
   with pytest.raises(ValueError, match="has 2 models"):
     load_sites(path, model=2)
+
+
+# --- values that are not there or are put somewhere else --------------------------------
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_the_writer_refuses_values_that_are_not_finite(tmp_path: Path, value: float) -> None:
+  out = tmp_path / "o.pdb"
+  with pytest.raises(ValueError, match="finite"):
+    write_pdb_bfactors_per_residue(_template(tmp_path), out, [1.0, value], atom_name="CA")
+  assert not out.exists()
+
+
+@pytest.mark.parametrize("flag", [["--x64"], []])
+def test_run_writes_the_rest_and_names_the_sites_without_a_value(tmp_path: Path, flag: list) -> None:
+  pytest.importorskip("proxide")
+  pytest.importorskip("Bio")
+  text = chain_text(backbone_xyz(_RES)) + chain_text(backbone_xyz(1, shift=(500.0, 0.0, 0.0)), chain="B")
+  path = _template(tmp_path, content=text.encode())
+  npz, pdb = tmp_path / "o.npz", tmp_path / "o.pdb"
+  result = _cli(
+    "run", path, path, "--out", npz, "--bfactors-out", pdb, "--template-pdb", path, "--residues", "any_with_ca", *flag
+  )
+  assert result.exit_code == 1, result.output
+  assert isinstance(result.exception, SystemExit), repr(result.exception)
+  assert "B 1" in result.output
+  assert "rank-deficient" in result.output.splitlines()[-1]
+  assert npz.exists()
+  assert not pdb.exists()
+
+
+@pytest.mark.parametrize(("values", "field"), [("1,,3", "2"), ("1,2,", "3"), (",2", "1"), ("1, ,3", "2")])
+def test_export_refuses_an_empty_field(tmp_path: Path, values: str, field: str) -> None:
+  out = tmp_path / "o.pdb"
+  _refused(_cli("export", _template(tmp_path), out, "--values", values), f"field {field}", "empty")
+  assert not out.exists()
+
+
+def test_export_refuses_a_blank_line_between_values(tmp_path: Path) -> None:
+  values = tmp_path / "v.txt"
+  values.write_text("1\n\n3\n")
+  out = tmp_path / "o.pdb"
+  _refused(_cli("export", _template(tmp_path), out, "--values-file", values), "line 2", "empty")
+  assert not out.exists()
+
+
+def test_export_accepts_blank_lines_after_the_values(tmp_path: Path) -> None:
+  values = tmp_path / "v.txt"
+  values.write_text("1\n2\n\n\n")
+  result = _cli("export", _template(tmp_path), tmp_path / "o.pdb", "--values-file", values)
+  assert result.exit_code == 0, result.output
+
+
+def test_a_record_without_the_columns_does_not_shift_the_values(tmp_path: Path) -> None:
+  lines = chain_text(backbone_xyz(_RES)).splitlines()
+  lines[1] = lines[1][:54]  # the first CA record
+  out = tmp_path / "o.pdb"
+  with pytest.raises(ValueError, match="line 2"):
+    write_pdb_bfactors_per_residue(
+      _template(tmp_path, content="\n".join(lines).encode()), out, [1.0, 2.0], atom_name="CA"
+    )
+  assert not out.exists()
+
+
+@pytest.mark.parametrize(("values", "warned"), [("2806.59,12345.6", True), ("2806.5,12345,1.25", False)])
+def test_export_says_once_when_decimals_are_dropped(tmp_path: Path, values: str, warned: bool) -> None:
+  result = _cli("export", _template(tmp_path), tmp_path / "o.pdb", "--values", values)
+  assert result.exit_code == 0, result.output
+  lines = [line for line in result.output.splitlines() if "decimals" in line]
+  assert len(lines) == int(warned), result.output
+
+
+def test_a_negative_weight_is_refused() -> None:
+  x = _xyz()
+  matrix = _with(_matrix(), -1.0)
+  with pytest.raises(ValueError, match="negative"):
+    run_pairwise_psa(x, x, weight_matrix=matrix)
+  with pytest.raises(ValueError, match="negative"):
+    run_pairwise_psa_batched_shared_graph(x[None], x[None], weight_matrix=matrix)
+  with pytest.raises(ValueError, match="negative"):
+    edges_from_dense_weight_matrix(matrix)
+
+
+@pytest.mark.parametrize("value", ["nan", "inf"])
+def test_emit_stablehlo_refuses_a_ridge_that_is_not_finite(tmp_path: Path, value: str) -> None:
+  out = tmp_path / "x"
+  _refused(_cli("emit-stablehlo", "--out", out, "--n", "4", "--edges", "4", "--ridge-eps", value), "ridge")
+  assert not out.exists()

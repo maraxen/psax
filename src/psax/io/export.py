@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import math
+import warnings
 from pathlib import Path
 
+from psax.diagnostics import PSAWarning
 from psax.io.models import require_readable
 
 
@@ -51,24 +54,40 @@ def write_pdb_bfactors_per_residue(
 
   Uses fixed-width PDB columns 61-66 (0-based slice ``[60:66]``) for temperature factor.
   Increments residue counter on ATOM lines matching ``atom_name`` (strip-aware match).
-  Nothing is written unless every value has a record to go to and fits its six columns.
+  Nothing is written unless every value is finite, has a record to go to and fits its six
+  columns. A large value gets fewer than two decimals, with one :class:`PSAWarning` per call.
 
   Returns:
     The number of matching records that had no value and keep their old B-factor.
 
   Raises:
     FileNotFoundError: if there is no template.
-    ValueError: for an unusable template, more values than matching records, or a value too wide.
+    ValueError: for an unusable template, a matching record without a B-factor column, more
+      values than matching records, or a value that is not finite or too wide.
 
   """
   output_pdb = Path(output_pdb)
+  bad = [i for i, b in enumerate(b_per_residue) if not math.isfinite(float(b))]
+  if bad:
+    msg = f"every value must be finite; {len(bad)} are not, the first at position {bad[0] + 1}"
+    raise ValueError(msg)
   lines = read_template(template_pdb)
   out: list[str] = []
   res_idx = 0
   unfilled = 0
+  rounded = 0
   target = atom_name.strip().upper()
-  for line in lines:
-    if line.startswith(("ATOM", "HETATM")) and len(line) >= 66:
+  for number, line in enumerate(lines, start=1):
+    if line.startswith(("ATOM", "HETATM")):
+      if len(line) < 66:
+        if line[12:16].strip().upper() == target:
+          msg = (
+            f"line {number} of {template_pdb} is a {target} record without a B-factor column, "
+            "so later values would move to other residues; nothing was written"
+          )
+          raise ValueError(msg)
+        out.append(line)
+        continue
       atom = line[12:16].strip().upper()
       if atom == target and res_idx >= len(b_per_residue):
         unfilled += 1
@@ -79,6 +98,7 @@ def write_pdb_bfactors_per_residue(
         if bf is None:
           msg = f"the value {b:g} does not fit the six columns of a PDB B-factor"
           raise ValueError(msg)
+        rounded += float(bf) != float(f"{b:.2f}")
         line = line[:60] + bf + line[66:]
         res_idx += 1
     out.append(line)
@@ -89,4 +109,7 @@ def write_pdb_bfactors_per_residue(
     )
     raise ValueError(msg)
   output_pdb.write_text("\n".join(out) + "\n")
+  if rounded:
+    msg = f"B-factors too large for two decimals were written with fewer: {rounded}"
+    warnings.warn(msg, PSAWarning, stacklevel=2)
   return unfilled

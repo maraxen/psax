@@ -65,6 +65,19 @@ def _require_template(path: Path) -> None:
     raise _fail(exc) from exc
 
 
+def _write_bfactors(template: Path, output: Path, values: list[float], atom_name: str) -> int:
+  """Write B-factors, echoing warnings; exit with a message if it cannot be done."""
+  try:
+    with warnings.catch_warnings(record=True) as caught:
+      warnings.simplefilter("always", PSAWarning)
+      unfilled = write_pdb_bfactors_per_residue(template, output, values, atom_name=atom_name)
+  except (ValueError, OSError) as exc:
+    raise _fail(exc) from exc
+  for warning in caught:
+    typer.echo(f"Warning: {warning.message}", err=True)
+  return unfilled
+
+
 def _require_writable(path: Path) -> None:
   """Exit with a message if ``path`` cannot become a file."""
   if path.is_dir():
@@ -209,11 +222,22 @@ def cmd_run(
 
   if bfactors_out is not None and template_pdb is not None:
     # Scalar summary: Frobenius norm of Green–Lagrange strain per site
-    scalars = np.linalg.norm(np.asarray(result.green_lagrange_strain), axis=(1, 2)).tolist()
-    try:
-      write_pdb_bfactors_per_residue(template_pdb, bfactors_out, scalars, atom_name="CA")
-    except (ValueError, OSError) as exc:
-      raise _fail(exc) from exc
+    scalars = np.linalg.norm(np.asarray(result.green_lagrange_strain), axis=(1, 2))
+    missing = np.flatnonzero(~np.isfinite(scalars))
+    if missing.size:
+      marked = np.asarray(result.rank_deficient)
+      labels = result.ref_labels
+      why: dict[str, list[str]] = {}
+      for i in missing:
+        reason = (
+          "rank-deficient: the neighbours do not span three directions"
+          if marked[i]
+          else "the computed strain is not finite"
+        )
+        why.setdefault(reason, []).append(f"{labels.chain[i]} {labels.number[i]}{labels.icode[i]}")
+      sites = "; ".join(f"{', '.join(names)} ({reason})" for reason, names in why.items())
+      raise _fail(f"{bfactors_out} was not written: no strain value at {sites}")
+    _write_bfactors(template_pdb, bfactors_out, scalars.tolist(), "CA")
     typer.echo(f"Wrote {bfactors_out}")
 
 
@@ -238,6 +262,8 @@ def cmd_emit_stablehlo(
     raise typer.Exit(code=1)
 
   _require_writable(out)
+  if not np.isfinite(ridge_eps):
+    raise _fail(f"--ridge-eps must be finite, got {ridge_eps}")
 
   from psax.stablehlo import export_strain_pipeline, save_exported
 
@@ -283,7 +309,8 @@ def cmd_export(
   _require_writable(output_pdb)
 
   if values is not None:
-    items = values.split(",")
+    items = values.split(",") if values.strip() else []
+    where = "field {} of --values"
   else:
     assert values_file is not None
     try:
@@ -292,8 +319,14 @@ def cmd_export(
       raise _fail(f"{values_file} is not a text file") from exc
     except OSError as exc:
       raise _fail(exc) from exc
+    while items and not items[-1].strip():
+      items.pop()
+    where = "line {} of " + str(values_file).replace("{", "{{").replace("}", "}}")
+  empty = next((i for i, item in enumerate(items, start=1) if not item.strip()), None)
+  if empty is not None:
+    raise _fail(f"{where.format(empty)} is empty, so later values would move to other residues")
   try:
-    b_list = [float(item) for item in items if item.strip()]
+    b_list = [float(item) for item in items]
   except ValueError as exc:
     raise _fail(f"every value must be a number: {exc}") from exc
   if not b_list:
@@ -301,10 +334,7 @@ def cmd_export(
   if not np.isfinite(b_list).all():
     raise _fail("every value must be finite")
 
-  try:
-    unfilled = write_pdb_bfactors_per_residue(template_pdb, output_pdb, b_list, atom_name=atom_name)
-  except (ValueError, OSError) as exc:
-    raise _fail(exc) from exc
+  unfilled = _write_bfactors(template_pdb, output_pdb, b_list, atom_name)
   if unfilled > 0:
     typer.echo(f"Warning: {unfilled} {atom_name} records had no value and keep their old B-factor", err=True)
   typer.echo(f"Wrote {output_pdb}")

@@ -95,7 +95,7 @@ def test_batched_pairs_give_what_single_pairs_give() -> None:
 
 
 def test_edges_keep_row_major_order() -> None:
-  w = np.random.default_rng(0).uniform(-0.5, 1.0, size=(7, 7))
+  w = np.random.default_rng(0).uniform(-0.5, 1.0, size=(7, 7)).clip(0.0)  # about a third zero
   expected = [(i, j, w[i, j]) for i in range(7) for j in range(7) if i != j and w[i, j] > 0]
   i, j, value = edges_from_dense_weight_matrix(w)
   assert np.asarray(i).tolist() == [e[0] for e in expected]
