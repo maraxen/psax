@@ -74,8 +74,9 @@ def write_pdb_bfactors_per_residue(
         unfilled += 1
       elif atom == target:
         b = float(b_per_residue[res_idx])
-        bf = f"{b:6.2f}"
-        if len(bf) > 6:
+        # Two decimals, or fewer where the integer part needs the room.
+        bf = next((t for t in (f"{b:6.{d}f}" for d in (2, 1, 0)) if len(t) <= 6), None)
+        if bf is None:
           msg = f"the value {b:g} does not fit the six columns of a PDB B-factor"
           raise ValueError(msg)
         line = line[:60] + bf + line[66:]

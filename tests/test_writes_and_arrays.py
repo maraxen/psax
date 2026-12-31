@@ -84,6 +84,14 @@ def test_export_says_when_atoms_keep_their_old_value(tmp_path: Path) -> None:
   assert "4 " in result.output
 
 
+def test_export_drops_decimals_before_it_drops_a_value(tmp_path: Path) -> None:
+  out = tmp_path / "o.pdb"
+  result = _cli("export", _template(tmp_path), out, "--values", "2806.59,12345.6,999999,1.5,-9999,0")
+  assert result.exit_code == 0, result.output
+  fields = [line[60:66] for line in out.read_text().splitlines() if line[12:16].strip() == "CA"]
+  assert fields == ["2806.6", " 12346", "999999", "  1.50", " -9999", "  0.00"]
+
+
 def test_export_does_not_need_integer_residue_numbers(tmp_path: Path) -> None:
   text = chain_text(backbone_xyz(_RES)).replace("A   1 ", "A A00 ")
   result = _cli("export", _template(tmp_path, content=text.encode()), tmp_path / "o.pdb", "--values", _SIX)
